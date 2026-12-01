@@ -188,8 +188,12 @@ public final class AppState: ObservableObject {
         case .system:
             targetAppearance = nil
         }
-        NSApp?.appearance = targetAppearance
+        // Keep NSApp.appearance nil so NSStatusBarWindow inherits the true system menu bar tint
+        // (white/black matching all other menu bar icons), while styling app windows explicitly.
+        NSApp?.appearance = nil
         for window in NSApp?.windows ?? [] {
+            let className = NSStringFromClass(type(of: window))
+            if className.contains("StatusBar") { continue }
             window.appearance = targetAppearance
         }
     }

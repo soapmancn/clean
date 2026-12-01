@@ -24,14 +24,8 @@ public final class MoleAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        // Sync initial appearance after NSApp is fully initialized
-        let savedTheme = UserDefaults.standard.string(forKey: "mole_ui_theme") ?? AppColorTheme.dark.rawValue
-        let theme = AppColorTheme(rawValue: savedTheme) ?? .dark
-        switch theme {
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .system: NSApp.appearance = nil
-        }
+        // Leave NSApp.appearance nil so the menu bar item matches macOS system status icons
+        NSApp.appearance = nil
 
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
@@ -157,6 +151,7 @@ private struct MenuBarLabelView: View {
 
         if appState.showMenuBarLiveText && hasAnyItem {
             Image(nsImage: MenuBarStatusRenderer.render(appState: appState, snapshot: monitor.snapshot))
+                .renderingMode(.template)
         } else {
             Image(systemName: "sparkles")
         }
