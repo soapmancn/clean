@@ -30,7 +30,7 @@ public struct MenuBarHUDView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
                     HStack(spacing: 5) {
-                        Text("Mole 实时状态")
+                        Text("实时状态")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(MoleTheme.textPrimary)
                         Image(systemName: "location.fill")
@@ -38,9 +38,6 @@ public struct MenuBarHUDView: View {
                             .foregroundStyle(MoleTheme.textPrimary)
                     }
                     Spacer()
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(MoleTheme.textPrimary)
                 }
 
                 HStack(alignment: .bottom) {
@@ -219,7 +216,7 @@ public struct MenuBarHUDView: View {
             Divider().overlay(MoleTheme.border)
 
             HStack {
-                Button("打开“Mole”") {
+                Button("打开") {
                     openMainWindow()
                 }
                 .buttonStyle(.plain)
