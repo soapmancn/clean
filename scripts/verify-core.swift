@@ -114,7 +114,22 @@ do {
     """
     let history = try MoleJSONParser.parseHistoryResponse(historyJSON)
     check(history.sessions.count == 1 && history.deletions.first?.sizeBytes == 1_048_576, "HistoryResponse decoding")
-    print("PASS: MoleJSONParser")
+
+    let uninstallPreviewText = """
+    ○ DRY RUN MODE, No app files or settings will be modified
+    ◎ Matched 1 app(s):
+    1. Parsec  6.7MB  |  Last: Today
+    Files to be removed:
+    ◎ Parsec · 6.9MB
+      ✓ /Applications/Parsec.app · 6.7MB
+      ✓ ~/Library/Caches/tv.parsec.www · 217KB
+      ◎ Review only: /private/var/db/receipts/tv.parsec.www.bom · 61KB
+    ➤ Remove 1 app, 6.9MB
+    """
+    let preview = UninstallPreviewParser.parse(appName: "Parsec", output: uninstallPreviewText)
+    check(preview.items.count == 3, "Only real filesystem paths parsed (\(preview.items.count))")
+    check(preview.warnings.isEmpty, "No false banner warnings")
+    print("PASS: MoleJSONParser & UninstallPreviewParser")
 }
 
 // 5. OptimizeOutputParser

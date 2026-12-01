@@ -120,37 +120,7 @@ public struct MainWindowView: View {
 
             // Compact storage footer + Settings
             VStack(spacing: 10) {
-                let disk = appState.systemMonitor.snapshot
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("系统磁盘")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(MoleTheme.textSecondary)
-                        Spacer()
-                        Text("可用 \(ByteFormatter.format(disk.diskFreeBytes))")
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(MoleTheme.textMuted)
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(MoleTheme.trackBackground)
-                            Capsule()
-                                .fill(disk.diskUsedPercent > 88 ? MoleTheme.coral : MoleTheme.violet)
-                                .frame(width: geo.size.width * min(1, max(0.04, disk.diskUsedPercent / 100.0)))
-                        }
-                    }
-                    .frame(height: 5)
-                }
-                .padding(11)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(MoleTheme.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(MoleTheme.border, lineWidth: 1)
-                        )
-                )
+                SidebarDiskStatusView(monitor: appState.systemMonitor)
 
                 Button {
                     appState.showSettingsSheet = true
@@ -244,5 +214,44 @@ public struct MainWindowView: View {
                 )
         )
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+    }
+}
+
+@MainActor
+private struct SidebarDiskStatusView: View {
+    @ObservedObject var monitor: SystemMonitorViewModel
+
+    var body: some View {
+        let disk = monitor.snapshot
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("系统磁盘")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(MoleTheme.textSecondary)
+                Spacer()
+                Text("可用 \(ByteFormatter.format(disk.diskFreeBytes))")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MoleTheme.textMuted)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(MoleTheme.trackBackground)
+                    Capsule()
+                        .fill(disk.diskUsedPercent > 88 ? MoleTheme.coral : MoleTheme.violet)
+                        .frame(width: geo.size.width * min(1, max(0.04, disk.diskUsedPercent / 100.0)))
+                }
+            }
+            .frame(height: 5)
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(MoleTheme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(MoleTheme.border, lineWidth: 1)
+                )
+        )
     }
 }

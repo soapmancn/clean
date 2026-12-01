@@ -121,8 +121,7 @@ public struct OptimizeView: View {
     }
 
     private var headerCard: some View {
-        let snap = appState.systemMonitor.snapshot
-        return GlassCard(padding: 20) {
+        GlassCard(padding: 20) {
             HStack(spacing: 18) {
                 CelestialOrbView(
                     systemImage: "bolt.shield.fill",
@@ -139,14 +138,7 @@ public struct OptimizeView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(MoleTheme.textSecondary)
 
-                    HStack(spacing: 14) {
-                        Label("内存 \(ByteFormatter.formatMemory(snap.memoryUsedBytes)) / \(ByteFormatter.formatMemory(snap.memoryTotalBytes))", systemImage: "memorychip")
-                        Label("可用空间 \(ByteFormatter.format(snap.diskFreeBytes))", systemImage: "internaldrive")
-                        Label("已运行 \(ByteFormatter.formatUptime(snap.uptimeSeconds))", systemImage: "clock")
-                    }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(MoleTheme.textMuted)
-                    .padding(.top, 2)
+                    OptimizeHealthStripView(monitor: appState.systemMonitor)
 
                     if let summary = viewModel.summaryLine {
                         Text(summary)
@@ -271,5 +263,22 @@ public struct OptimizeView: View {
         case .unavailable, .attention: return MoleTheme.amber
         case .failed: return MoleTheme.coral
         }
+    }
+}
+
+@MainActor
+private struct OptimizeHealthStripView: View {
+    @ObservedObject var monitor: SystemMonitorViewModel
+
+    var body: some View {
+        let snap = monitor.snapshot
+        HStack(spacing: 14) {
+            Label("内存 \(ByteFormatter.formatMemory(snap.memoryUsedBytes)) / \(ByteFormatter.formatMemory(snap.memoryTotalBytes))", systemImage: "memorychip")
+            Label("可用空间 \(ByteFormatter.format(snap.diskFreeBytes))", systemImage: "internaldrive")
+            Label("已运行 \(ByteFormatter.formatUptime(snap.uptimeSeconds))", systemImage: "clock")
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(MoleTheme.textMuted)
+        .padding(.top, 2)
     }
 }

@@ -11,6 +11,8 @@ public final class AnalyzeViewModel: ObservableObject {
     @Published public var hoveredRect: TreemapRect?
     @Published public var pendingTrashEntry: AnalyzeEntry?
 
+    private var scanTask: Task<Void, Never>?
+
     public init() {}
 
     public var entries: [AnalyzeEntry] {
@@ -47,18 +49,22 @@ public final class AnalyzeViewModel: ObservableObject {
     }
 
     public func scan(path: String?) {
+        scanTask?.cancel()
         currentPath = path
         isScanning = true
         errorMessage = nil
         hoveredRect = nil
 
-        Task {
+        scanTask = Task {
             var args = ["analyze", "--json"]
             if let path { args.append(path) }
             do {
                 let result = try await MoleCLIRunner.shared.run(arguments: args)
+                guard !Task.isCancelled else { return }
                 let parsed = try MoleJSONParser.parseAnalyzeResponse(result.stdout)
                 response = parsed
+            } catch is CancellationError {
+                return
             } catch {
                 errorMessage = error.localizedDescription
             }

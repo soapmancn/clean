@@ -262,6 +262,13 @@ public enum UninstallPreviewParser {
                 mode = .files
                 continue
             }
+            if line.contains("DRY RUN MODE") ||
+                line.contains("Dry run complete") ||
+                line.contains("No app files or settings") ||
+                line.contains("Matched ") ||
+                line.range(of: #"^\d+\.\s+"#, options: .regularExpression) != nil {
+                continue
+            }
             if line.hasPrefix("➤ Remove ") || line.hasPrefix("Remove ") {
                 if let commaRange = line.range(of: ", ") {
                     let tail = String(line[commaRange.upperBound...])
@@ -279,27 +286,31 @@ public enum UninstallPreviewParser {
 
             if line.contains("System:") {
                 let pathPart = extractPathAndSize(from: line, strippingPrefix: "System:")
-                items.append(UninstallLeftoverItem(path: pathPart.path, sizeDisplay: pathPart.sizeDisplay, sizeBytes: pathPart.sizeBytes, kind: .system))
+                if isFileSystemPath(pathPart.path) {
+                    items.append(UninstallLeftoverItem(path: pathPart.path, sizeDisplay: pathPart.sizeDisplay, sizeBytes: pathPart.sizeBytes, kind: .system))
+                }
                 continue
             }
             if line.contains("Review only:") {
                 let pathPart = extractPathAndSize(from: line, strippingPrefix: "Review only:")
-                items.append(UninstallLeftoverItem(path: pathPart.path, sizeDisplay: pathPart.sizeDisplay, sizeBytes: pathPart.sizeBytes, kind: .review))
+                if isFileSystemPath(pathPart.path) {
+                    items.append(UninstallLeftoverItem(path: pathPart.path, sizeDisplay: pathPart.sizeDisplay, sizeBytes: pathPart.sizeBytes, kind: .review))
+                }
                 continue
             }
             if line.hasPrefix("◎ ") && !line.contains("System:") && !line.contains("Review only:") {
                 let warningText = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if warningText.hasPrefix("/") || warningText.hasPrefix("~") {
+                if isFileSystemPath(warningText) {
                     let parsed = extractPathAndSize(from: warningText, strippingPrefix: nil)
                     items.append(UninstallLeftoverItem(path: parsed.path, sizeDisplay: parsed.sizeDisplay, sizeBytes: parsed.sizeBytes, kind: .review))
-                } else {
+                } else if !warningText.isEmpty && !warningText.contains(" · ") {
                     warnings.append(warningText)
                 }
                 continue
             }
             if line.hasPrefix("✓ ") || line.hasPrefix("○ ") || line.hasPrefix("⊙ ") {
                 let parsed = extractPathAndSize(from: String(line.dropFirst(2)), strippingPrefix: nil)
-                guard !parsed.path.isEmpty else { continue }
+                guard isFileSystemPath(parsed.path) else { continue }
                 let kind: UninstallLeftoverItem.Kind
                 if mode == .personalRemove || mode == .personalKeep {
                     kind = .personalData
@@ -353,6 +364,10 @@ public enum UninstallPreviewParser {
             return (path, sizeStr, ByteSizeParser.parseToBytes(sizeStr))
         }
         return (clean, "--", 0)
+    }
+
+    private static func isFileSystemPath(_ text: String) -> Bool {
+        text.hasPrefix("/") || text.hasPrefix("~/")
     }
 }
 

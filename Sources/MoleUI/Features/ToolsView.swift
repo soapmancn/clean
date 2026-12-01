@@ -350,7 +350,7 @@ public struct ToolsView: View {
                     VStack(spacing: 8) {
                         ForEach(viewModel.slimCandidates) { candidate in
                             HStack(spacing: 12) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: candidate.path))
+                                Image(nsImage: AppIconCache.shared.icon(forPath: candidate.path))
                                     .resizable()
                                     .frame(width: 28, height: 28)
                                 VStack(alignment: .leading, spacing: 2) {

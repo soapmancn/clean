@@ -38,17 +38,35 @@ public struct VisualEffectBlur: NSViewRepresentable {
 public struct WindowGlassConfigurator: NSViewRepresentable {
     public init() {}
 
+    public final class Coordinator {
+        var configuredWindowID: ObjectIdentifier?
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            configure(window: view.window)
+            if let window = view.window {
+                let id = ObjectIdentifier(window)
+                if context.coordinator.configuredWindowID != id {
+                    context.coordinator.configuredWindowID = id
+                    configure(window: window)
+                }
+            }
         }
         return view
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
+        guard let window = nsView.window else { return }
+        let id = ObjectIdentifier(window)
+        guard context.coordinator.configuredWindowID != id else { return }
+        context.coordinator.configuredWindowID = id
         DispatchQueue.main.async {
-            configure(window: nsView.window)
+            configure(window: window)
         }
     }
 
@@ -61,6 +79,24 @@ public struct WindowGlassConfigurator: NSViewRepresentable {
         window.backgroundColor = .clear
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+    }
+}
+
+// MARK: - App Icon Cache
+
+@MainActor
+public final class AppIconCache {
+    public static let shared = AppIconCache()
+    private var cache: [String: NSImage] = [:]
+
+    public func icon(forPath path: String) -> NSImage {
+        if let cached = cache[path] {
+            return cached
+        }
+        let img = NSWorkspace.shared.icon(forFile: path)
+        img.size = NSSize(width: 64, height: 64)
+        cache[path] = img
+        return img
     }
 }
 

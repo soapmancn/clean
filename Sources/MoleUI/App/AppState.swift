@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import Foundation
 import MoleUICore
 import SwiftUI
@@ -122,7 +121,6 @@ public final class AppState: ObservableObject {
     }
 
     public let systemMonitor = SystemMonitorViewModel()
-    private var monitorCancellable: AnyCancellable?
 
     public var preferredColorScheme: ColorScheme? {
         switch themeSelection {
@@ -172,10 +170,6 @@ public final class AppState: ObservableObject {
         let keepResident = Self.boolDefault(key: "mole_ui_keep_menubar_on_quit", defaultValue: true)
         self.keepMenuBarOnQuit = keepResident
         MoleAppDelegate.keepMenuBarOnQuit = keepResident
-
-        self.monitorCancellable = systemMonitor.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
 
         applyAppearance()
 
