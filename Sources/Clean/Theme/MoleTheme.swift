@@ -38,8 +38,8 @@ public enum MoleTheme {
 
     // Crisp monochrome typography
     public static let textPrimary = adaptive(dark: 0xFFFFFF, light: 0x0A0A0A)
-    public static let textSecondary = adaptive(dark: 0xA1A1A6, light: 0x52525B)
-    public static let textMuted = adaptive(dark: 0x8E8E93, light: 0x71717A)
+    public static let textSecondary = adaptive(dark: 0xFFFFFF, darkAlpha: 0.78, light: 0x0A0A0A, lightAlpha: 0.66)
+    public static let textMuted = adaptive(dark: 0xFFFFFF, darkAlpha: 0.58, light: 0x0A0A0A, lightAlpha: 0.48)
 
     // Monochrome primary accent (Black button in Light Glass, White button in Dark Glass)
     public static let accent = adaptive(dark: 0xF5F5F7, light: 0x111111)

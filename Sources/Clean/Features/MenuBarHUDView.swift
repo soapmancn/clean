@@ -8,6 +8,8 @@ public struct MenuBarHUDView: View {
     let openMainWindow: () -> Void
     let quitCompletely: () -> Void
 
+    private let hudSecondary = MoleTheme.textPrimary.opacity(0.86)
+
     public init(
         appState: AppState,
         monitor: SystemMonitorViewModel,
@@ -93,7 +95,7 @@ public struct MenuBarHUDView: View {
                     Text(String(format: "%.0f%% - %@", snap.cpuTotalPercent, loadStatusText(snap.cpuTotalPercent)))
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(MoleTheme.textSecondary)
+                        .foregroundStyle(hudSecondary)
                 }
 
                 GeometryReader { geo in
@@ -169,7 +171,7 @@ public struct MenuBarHUDView: View {
                     Text("\(ByteFormatter.format(snap.diskFreeBytes)) / \(ByteFormatter.format(snap.diskTotalBytes))")
                         .font(.system(size: 12.5, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(MoleTheme.textSecondary)
+                        .foregroundStyle(hudSecondary)
                 }
 
                 if let topProc = snap.topCPUProcesses.first {
@@ -181,7 +183,7 @@ public struct MenuBarHUDView: View {
                         Text("\(topProc.name) · \(String(format: "%.1f%%", topProc.cpuPercent))")
                             .font(.system(size: 12.5))
                             .monospacedDigit()
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(hudSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -195,12 +197,12 @@ public struct MenuBarHUDView: View {
                         Text("\(Int(snap.batteryPercent.rounded()))% · \(ByteFormatter.formatUptime(snap.uptimeSeconds))")
                             .font(.system(size: 12.5))
                             .monospacedDigit()
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(hudSecondary)
                     } else {
                         Text("\(ByteFormatter.formatUptime(snap.uptimeSeconds))")
                             .font(.system(size: 12.5))
                             .monospacedDigit()
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(hudSecondary)
                     }
                 }
             }
@@ -234,7 +236,7 @@ public struct MenuBarHUDView: View {
                 } label: {
                     Text("彻底退出")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(MoleTheme.textSecondary)
+                        .foregroundStyle(hudSecondary)
                         .padding(.vertical, 2)
                         .contentShape(Rectangle())
                 }
@@ -251,7 +253,7 @@ public struct MenuBarHUDView: View {
         VStack(spacing: 7) {
             Text(label)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(MoleTheme.textSecondary)
+                .foregroundStyle(hudSecondary)
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(MoleTheme.textPrimary)
