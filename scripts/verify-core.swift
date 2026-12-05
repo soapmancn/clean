@@ -1,6 +1,5 @@
-import CoreGraphics
+import CleanCore
 import Foundation
-import MoleUICore
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() {
@@ -9,12 +8,8 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     }
 }
 
-// 1. ANSIStripper & ByteSizeParser
+// 1. ByteSizeParser & ByteFormatter
 do {
-    let raw = "\u{1B}[35mClean Your Mac\u{1B}[0m\r\n✓ Cache · 1.05GB"
-    let stripped = ANSIStripper.strip(raw)
-    check(!stripped.contains("\u{1B}"), "ANSI codes stripped")
-    check(stripped.contains("Clean Your Mac"), "Text preserved")
     check(ByteSizeParser.parseToBytes("53.1MB") == 53_100_000, "53.1MB")
     check(ByteSizeParser.parseToBytes("1.05GB") == 1_050_000_000, "1.05GB")
     check(ByteSizeParser.parseToBytes("--") == 0, "-- is 0")
@@ -26,190 +21,161 @@ do {
     check(ByteFormatter.formatMenuBarRate(100_000) == "0.1M", "100KB/s -> 0.1M")
     check(ByteFormatter.formatMenuBarRate(1_500_000) == "1.5M", "1.5M")
     check(ByteFormatter.formatMenuBarRate(48_000_000) == "48M", "48M")
-    print("PASS: ANSIStripper & ByteSizeParser")
+    print("PASS: 1. ByteSizeParser & ByteFormatter")
 }
 
-// 2. CleanPreviewParser file fixture
+// 2. ConfigStore whitelist & glob matching
 do {
-    let fixture = """
-    # Mole Cleanup Preview - 2026-11-27 18:00:00
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("CleanConfigTest-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+    let fakeHome = tempRoot.appendingPathComponent("Home")
+    let configDir = tempRoot.appendingPathComponent("Config")
+    let store = ConfigStore(configDirectory: configDir, homeDirectory: fakeHome)
 
-    === User app caches ===
-    /Users/test/Library/Caches/com.example.app  # 120.5MB, 3 items
-    /Users/test/Library/Caches/com.example.app/sub  # 20.0MB, counted under /Users/test/Library/Caches/com.example.app
-
-    === Developer caches ===
-    /Users/test/Library/Developer/Xcode/DerivedData  # 2.50GB
-    """
-    let result = CleanPreviewParser.parse(previewFileContent: fixture)
-    check(result.categories.count == 2, "2 categories")
-    check(result.categories[0].totalBytes == 120_500_000, "No ancestor double counting")
-    check(result.categories[1].safetyLevel == .devCache, "Dev cache classification")
-    check(result.totalBytes == 120_500_000 + 2_500_000_000, "Total bytes")
-    check(result.totalItems == 4, "Total items")
-    print("PASS: CleanPreviewParser (file fixture)")
+    try store.addCleanWhitelistPattern("$HOME/Library/Caches/com.protected/*")
+    try store.addCleanWhitelistPattern("$HOME/Library/Caches/com.protected/*")
+    check(store.loadCleanWhitelist() == ["$HOME/Library/Caches/com.protected/*"], "Whitelist deduplication")
+    check(store.isWhitelisted(path: fakeHome.appendingPathComponent("Library/Caches/com.protected/data.bin").path), "Glob prefix match")
+    check(!store.isWhitelisted(path: fakeHome.appendingPathComponent("Library/Caches/com.other/data.bin").path), "Non-matching path")
+    print("PASS: 2. ConfigStore & isWhitelisted")
 }
 
-// 3. CleanPreviewParser stdout fallback
+// 3. NativeFileSystemHelpers safety guards
 do {
-    let stdout = """
-    ➤ User app caches
-    ○ Safari cache 42.0MB
-    ➤ Browser logs
-    • Chrome crashpad 10.5MB
-    """
-    let result = CleanPreviewParser.parse(stdout: stdout)
-    check(result.categories.count == 2, "2 stdout categories")
-    check(result.totalBytes == 52_500_000, "Stdout total bytes")
-    print("PASS: CleanPreviewParser (stdout fallback)")
+    let fakeHome = "/Users/clean_test_user"
+    check(!NativeFileSystemHelpers.isSafeToDelete(path: "/", homePath: fakeHome), "Root forbidden")
+    check(!NativeFileSystemHelpers.isSafeToDelete(path: "/System/Library/Caches", homePath: fakeHome), "/System forbidden")
+    check(!NativeFileSystemHelpers.isSafeToDelete(path: fakeHome, homePath: fakeHome), "Home root forbidden")
+    check(!NativeFileSystemHelpers.isSafeToDelete(path: "\(fakeHome)/Library/Caches", homePath: fakeHome), "Caches root forbidden")
+    check(!NativeFileSystemHelpers.isSafeToDelete(path: "\(fakeHome)/.Trash", homePath: fakeHome), "Trash root forbidden")
+    check(NativeFileSystemHelpers.isSafeToDelete(path: "\(fakeHome)/Library/Caches/com.example.app", homePath: fakeHome), "Cache subdir allowed")
+    check(NativeFileSystemHelpers.isSafeToDelete(path: "\(fakeHome)/.Trash/old_file.zip", homePath: fakeHome), "Trash child allowed")
+    print("PASS: 3. NativeFileSystemHelpers.isSafeToDelete")
 }
 
-// 4. JSON parsers against Mole 1.74.0 schemas
-do {
-    let uninstallJSON = """
-    [
-      {"name": "Visual Studio Code", "bundle_id": "com.microsoft.VSCode", "source": "App", "uninstall_name": "Visual Studio Code", "path": "/Applications/Visual Studio Code.app", "size": "1.05GB"},
-      {"name": "LibreOffice", "bundle_id": "org.libreoffice.script", "source": "Homebrew", "uninstall_name": "libreoffice", "path": "/Applications/LibreOffice.app", "size": "832.2MB"}
-    ]
-    """
-    let apps = try MoleJSONParser.parseInstalledApps(uninstallJSON)
-    check(apps.count == 2 && !apps[0].isHomebrew && apps[1].isHomebrew, "InstalledApp decoding")
-
-    let analyzeJSON = """
-    {
-      "scan_status": "complete",
-      "path": "/Users/test",
-      "overview": false,
-      "entries": [
-        {"scan_status": "complete", "name": "Library", "path": "/Users/test/Library", "size": 5000000, "is_dir": true, "last_access": "2026-11-26T18:00:00Z"},
-        {"scan_status": "complete", "name": "notes.txt", "path": "/Users/test/notes.txt", "size": 1024, "is_dir": false}
-      ]
-    }
-    """
-    let analyze = try MoleJSONParser.parseAnalyzeResponse(analyzeJSON)
-    check(analyze.entries.count == 2 && analyze.entries[0].isDir, "AnalyzeResponse decoding")
-
-    let historyJSON = """
-    {
-      "logs": {"operations": "/tmp/op.log", "deletions": "/tmp/del.log"},
-      "limit": 5,
-      "sessions": [
-        {
-          "command": "slim",
-          "run_id": "123",
-          "attribution": "run",
-          "started_at": "2026-11-27 02:54:07",
-          "ended_at": "2026-11-27 02:54:18",
-          "items": 1,
-          "size": "310.8MB",
-          "operation_count": 2,
-          "failed_tasks": 0,
-          "actions": {"removed": 0, "trashed": 1, "skipped": 0, "failed": 0, "rebuilt": 1, "other": 0}
-        }
-      ],
-      "deletions": [
-        {"timestamp": "2026-11-27T02:54:18+0800", "mode": "trash", "status": "ok", "size_kb": 1024, "path": "/Applications/Test.app"}
-      ]
-    }
-    """
-    let history = try MoleJSONParser.parseHistoryResponse(historyJSON)
-    check(history.sessions.count == 1 && history.deletions.first?.sizeBytes == 1_048_576, "HistoryResponse decoding")
-
-    let uninstallPreviewText = """
-    ○ DRY RUN MODE, No app files or settings will be modified
-    ◎ Matched 1 app(s):
-    1. Parsec  6.7MB  |  Last: Today
-    Files to be removed:
-    ◎ Parsec · 6.9MB
-      ✓ /Applications/Parsec.app · 6.7MB
-      ✓ ~/Library/Caches/tv.parsec.www · 217KB
-      ◎ Review only: /private/var/db/receipts/tv.parsec.www.bom · 61KB
-    ➤ Remove 1 app, 6.9MB
-    """
-    let preview = UninstallPreviewParser.parse(appName: "Parsec", output: uninstallPreviewText)
-    check(preview.items.count == 3, "Only real filesystem paths parsed (\(preview.items.count))")
-    check(preview.warnings.isEmpty, "No false banner warnings")
-    print("PASS: MoleJSONParser & UninstallPreviewParser")
-}
-
-// 5. OptimizeOutputParser
-do {
-    var tasks = OptimizeTask.defaultCatalog
-    let output = """
-    ➤ Finder Cache Refresh
-    ✓ QuickLook thumbnails refreshed
-    ➤ Network Stack Refresh
-    ◎ Skipped due to active VPN
-    ➤ Disk Health
-    ✓ Filesystem already healthy
-    """
-    OptimizeOutputParser.apply(output: output, to: &tasks)
-    check(tasks.first(where: { $0.id == "cache_refresh" })?.status == .applied, "Applied status")
-    check(tasks.first(where: { $0.id == "network_stack_optimize" })?.status == .skipped, "Skipped status")
-    check(tasks.first(where: { $0.id == "disk_verify" })?.status == .unchanged, "Unchanged status")
-    print("PASS: OptimizeOutputParser")
-}
-
-// 6. ConfigStore round-trip
-do {
-    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("MoleUITest-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: tempDir) }
-    let store = ConfigStore(configDirectory: tempDir)
-    try store.addCleanWhitelistPattern("$HOME/Library/Caches/Test/*")
-    try store.addCleanWhitelistPattern("$HOME/Library/Caches/Test/*")
-    check(store.loadCleanWhitelist() == ["$HOME/Library/Caches/Test/*"], "Clean whitelist deduplication")
-    try store.saveOptimizeWhitelist(["network_stack_optimize", "spotlight_index_optimize"])
-    check(store.loadOptimizeWhitelist() == ["network_stack_optimize", "spotlight_index_optimize"], "Optimize whitelist")
-    try store.savePurgePaths(["/Users/test/Code"])
-    check(store.loadPurgePaths() == ["/Users/test/Code"], "Purge paths")
-    print("PASS: ConfigStore")
-}
-
-// 7. SquarifiedTreemap
-do {
-    let entries = [
-        AnalyzeEntry(name: "A", path: "/A", size: 500, isDir: true),
-        AnalyzeEntry(name: "B", path: "/B", size: 300, isDir: true),
-        AnalyzeEntry(name: "C", path: "/C", size: 200, isDir: false),
-        AnalyzeEntry(name: "Zero", path: "/Z", size: 0, isDir: false)
-    ]
-    let bounds = CGRect(x: 0, y: 0, width: 800, height: 400)
-    let rects = SquarifiedTreemap.layout(entries: entries, in: bounds)
-    check(rects.count == 3, "3 positive rects")
-    for tile in rects {
-        check(tile.rect.width > 0 && tile.rect.height > 0, "Positive dimensions")
-        check(tile.rect.minX >= -0.5 && tile.rect.minY >= -0.5, "Within min bounds")
-        check(tile.rect.maxX <= bounds.maxX + 0.5 && tile.rect.maxY <= bounds.maxY + 0.5, "Within max bounds")
-    }
-    print("PASS: SquarifiedTreemap")
-}
-
-// 8. NativeSystemMetricsCollector
-do {
-    let collector = NativeSystemMetricsCollector()
-    let snap = collector.collectSnapshot(includeProcesses: false)
-    check(snap.memoryTotalBytes > 0 && snap.diskTotalBytes > 0 && snap.diskFreeBytes > 0 && snap.uptimeSeconds > 0, "Valid system snapshot")
-    let tempStr = snap.temperatureCelsius.map { String(format: "%.1f°C", $0) } ?? "N/A"
-    print("PASS: NativeSystemMetricsCollector (RAM: \(ByteFormatter.formatMemory(snap.memoryTotalBytes)), Disk Free: \(ByteFormatter.format(snap.diskFreeBytes)), Temp: \(tempStr))")
-}
-
-// 9. Live integration with local `mo` CLI
 let sema = DispatchSemaphore(value: 0)
 Task {
-    let runner = MoleCLIRunner.shared
-    let ver = await runner.detectVersion()
-    check(ver != nil, "mo binary detected")
-    let listRes = try await runner.run(arguments: ["uninstall", "--list"])
-    let apps = try MoleJSONParser.parseInstalledApps(listRes.stdout)
-    check(!apps.isEmpty, "mo uninstall --list parsed \(apps.count) apps")
-    let analyzeRes = try await runner.run(arguments: ["analyze", "--json", "/opt/homebrew/Cellar/mole/1.74.0"])
-    let analyze = try MoleJSONParser.parseAnalyzeResponse(analyzeRes.stdout)
-    check(!analyze.entries.isEmpty, "mo analyze --json parsed \(analyze.entries.count) entries")
-    let histRes = try await runner.run(arguments: ["history", "--json", "--limit", "5"])
-    let hist = try MoleJSONParser.parseHistoryResponse(histRes.stdout)
-    check(!hist.sessions.isEmpty, "mo history --json parsed \(hist.sessions.count) sessions")
-    print("PASS: Live Mole CLI integration (v\(ver?.version ?? "?"), \(apps.count) apps, \(analyze.entries.count) analyze entries, \(hist.sessions.count) history sessions)")
+    let fm = FileManager.default
+
+    // 4. NativeCleanerEngine scan & clean on isolated fixture
+    do {
+        let fixtureRoot = fm.temporaryDirectory.appendingPathComponent("CleanEngineFixture-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: fixtureRoot) }
+        let fakeHome = fixtureRoot.appendingPathComponent("Home")
+        let configDir = fixtureRoot.appendingPathComponent("Config")
+        let store = ConfigStore(configDirectory: configDir, homeDirectory: fakeHome)
+
+        let cleanableCache = fakeHome.appendingPathComponent("Library/Caches/com.example.junk/blob.bin")
+        let protectedCache = fakeHome.appendingPathComponent("Library/Caches/com.protected.app/keep.bin")
+        let chromeCache = fakeHome.appendingPathComponent("Library/Caches/Google/Chrome/cache.bin")
+        try fm.createDirectory(at: cleanableCache.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: protectedCache.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: chromeCache.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        try Data(repeating: 0xAA, count: 4096).write(to: cleanableCache)
+        try Data(repeating: 0xBB, count: 4096).write(to: protectedCache)
+        try Data(repeating: 0xCC, count: 4096).write(to: chromeCache)
+        try store.addCleanWhitelistPattern("$HOME/Library/Caches/com.protected.app/*")
+
+        let preview = try await NativeCleanerEngine.shared.scan(homeDirectory: fakeHome, configStore: store)
+        let allItems = preview.categories.flatMap(\.items)
+        check(allItems.contains { $0.path.contains("com.example.junk") }, "Junk cache scanned")
+        check(allItems.contains { $0.path.contains("Google/Chrome") }, "Browser cache scanned")
+        check(!allItems.contains { $0.path.contains("com.protected.app") }, "Whitelisted item skipped")
+        check(preview.totalBytes == 8192, "Exact allocated total bytes (8192, got \(preview.totalBytes))")
+
+        let cleanResult = await NativeCleanerEngine.shared.clean(
+            items: allItems,
+            moveToTrash: false,
+            configStore: store,
+            homeDirectory: fakeHome
+        )
+        check(cleanResult.removedCount == 2 && cleanResult.failedItems.isEmpty, "Cleaned 2 items safely")
+        check(!fm.fileExists(atPath: cleanableCache.path), "Junk deleted")
+        check(fm.fileExists(atPath: protectedCache.path), "Protected cache untouched")
+        print("PASS: 4. NativeCleanerEngine (scan + whitelist + clean)")
+    }
+
+    // 5. NativeUninstallerEngine (live /Applications + leftover fixture)
+    do {
+        let installed = NativeUninstallerEngine.shared.quickScanInstalledApps()
+        check(!installed.isEmpty, "Quick scanned \(installed.count) installed apps")
+
+        let fixtureRoot = fm.temporaryDirectory.appendingPathComponent("CleanUninstallFixture-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: fixtureRoot) }
+        let fakeHome = fixtureRoot.appendingPathComponent("Home")
+        let fakeSysLib = fixtureRoot.appendingPathComponent("SysLib")
+        let fakeReceipts = fixtureRoot.appendingPathComponent("Receipts")
+        let fakeAppPath = fixtureRoot.appendingPathComponent("TestSample.app")
+
+        try fm.createDirectory(at: fakeAppPath.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try Data(repeating: 0x11, count: 2048).write(to: fakeAppPath.appendingPathComponent("Contents/PkgInfo"))
+
+        let cacheMatch = fakeHome.appendingPathComponent("Library/Caches/com.example.TestSample/data.cache")
+        let prefMatch = fakeHome.appendingPathComponent("Library/Preferences/com.example.TestSample.plist")
+        let unrelated = fakeHome.appendingPathComponent("Library/Caches/com.apple.TestOther/keep.dat")
+        try fm.createDirectory(at: cacheMatch.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: prefMatch.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: unrelated.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x22, count: 1024).write(to: cacheMatch)
+        try Data(repeating: 0x33, count: 512).write(to: prefMatch)
+        try Data(repeating: 0x44, count: 1024).write(to: unrelated)
+
+        let fakeApp = InstalledApp(
+            name: "TestSample",
+            bundleId: "com.example.TestSample",
+            source: "App",
+            uninstallName: "TestSample",
+            path: fakeAppPath.path,
+            size: "2 KB",
+            sizeBytesValue: 2048
+        )
+
+        let withoutPersonal = await NativeUninstallerEngine.shared.scanLeftovers(
+            for: fakeApp,
+            includePersonalData: false,
+            homeDirectory: fakeHome,
+            systemLibraryDirectory: fakeSysLib,
+            receiptsDirectory: fakeReceipts
+        )
+        check(withoutPersonal.items.contains { $0.kind == .appBundle }, "App bundle included")
+        check(withoutPersonal.items.contains { $0.kind == .leftover && $0.path.contains("com.example.TestSample") }, "Leftover cache matched")
+        check(!withoutPersonal.items.contains { $0.kind == .personalData }, "Personal data excluded when toggle off")
+        check(!withoutPersonal.items.contains { $0.path.contains("TestOther") }, "Unrelated path excluded")
+
+        let withPersonal = await NativeUninstallerEngine.shared.scanLeftovers(
+            for: fakeApp,
+            includePersonalData: true,
+            homeDirectory: fakeHome,
+            systemLibraryDirectory: fakeSysLib,
+            receiptsDirectory: fakeReceipts
+        )
+        check(withPersonal.items.contains { $0.kind == .personalData && $0.path.contains("com.example.TestSample.plist") }, "Personal data included when toggle on")
+
+        // Verify anti-false-positive short-name guard (3 chars like "App")
+        let shortApp = InstalledApp(name: "App", bundleId: "com.unique.ShortApp999", source: "App", uninstallName: "App", path: fakeAppPath.path, size: "2 KB")
+        let shortScan = await NativeUninstallerEngine.shared.scanLeftovers(
+            for: shortApp,
+            includePersonalData: true,
+            homeDirectory: fakeHome,
+            systemLibraryDirectory: fakeSysLib,
+            receiptsDirectory: fakeReceipts
+        )
+        check(shortScan.items.count == 1 && shortScan.items[0].kind == .appBundle, "Short name guard prevents false positives")
+        print("PASS: 5. NativeUninstallerEngine (\(installed.count) live apps + fixture leftover scans)")
+    }
+
+    // 6. NativeSystemMetricsCollector
+    do {
+        let collector = NativeSystemMetricsCollector()
+        let snap = collector.collectSnapshot(includeProcesses: false)
+        check(snap.memoryTotalBytes > 0 && snap.diskTotalBytes > 0 && snap.diskFreeBytes > 0 && snap.uptimeSeconds > 0, "Valid system snapshot")
+        let tempStr = snap.temperatureCelsius.map { String(format: "%.1f°C", $0) } ?? "N/A"
+        print("PASS: 6. NativeSystemMetricsCollector (RAM: \(ByteFormatter.formatMemory(snap.memoryTotalBytes)), Disk Free: \(ByteFormatter.format(snap.diskFreeBytes)), Temp: \(tempStr))")
+    }
+
     sema.signal()
 }
+
 sema.wait()
-print("ALL 9 VERIFICATION SUITES PASSED!")
+print("ALL 6 VERIFICATION SUITES PASSED!")

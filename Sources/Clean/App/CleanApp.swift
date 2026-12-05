@@ -1,9 +1,9 @@
 import AppKit
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 @MainActor
-public final class MoleAppDelegate: NSObject, NSApplicationDelegate {
+public final class CleanAppDelegate: NSObject, NSApplicationDelegate {
     public static var keepMenuBarOnQuit: Bool = true
     public static var forceTerminateRequested: Bool = false
     private var closeObserver: NSObjectProtocol?
@@ -15,7 +15,7 @@ public final class MoleAppDelegate: NSObject, NSApplicationDelegate {
 
     public static func showMainWindow(openWindowAction: OpenWindowAction) {
         NSApp.setActivationPolicy(.regular)
-        if let existing = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true || $0.title == "Mole" }) {
+        if let existing = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true || $0.title == "Clean" }) {
             existing.makeKeyAndOrderFront(nil)
         } else {
             openWindowAction(id: "main")
@@ -87,8 +87,8 @@ public final class MoleAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-public struct MoleUIApp: App {
-    @NSApplicationDelegateAdaptor(MoleAppDelegate.self) private var appDelegate
+public struct CleanApp: App {
+    @NSApplicationDelegateAdaptor(CleanAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
     @Environment(\.openWindow) private var openWindow
 
@@ -97,7 +97,7 @@ public struct MoleUIApp: App {
     }
 
     public var body: some Scene {
-        WindowGroup("Mole", id: "main") {
+        WindowGroup("Clean", id: "main") {
             MainWindowView()
                 .environmentObject(appState)
                 .frame(minWidth: 960, minHeight: 620)
@@ -123,10 +123,10 @@ public struct MoleUIApp: App {
                 appState: appState,
                 monitor: appState.systemMonitor,
                 openMainWindow: {
-                    MoleAppDelegate.showMainWindow(openWindowAction: openWindow)
+                    CleanAppDelegate.showMainWindow(openWindowAction: openWindow)
                 },
                 quitCompletely: {
-                    MoleAppDelegate.quitCompletely()
+                    CleanAppDelegate.quitCompletely()
                 }
             )
             .preferredColorScheme(appState.preferredColorScheme)

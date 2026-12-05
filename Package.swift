@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "MoleUI",
+    name: "Clean",
     platforms: [
         .macOS(.v14)
     ],
     products: [
         .library(
-            name: "MoleUICore",
-            targets: ["MoleUICore"]
+            name: "CleanCore",
+            targets: ["CleanCore"]
         ),
         .executable(
-            name: "MoleUI",
-            targets: ["MoleUI"]
+            name: "Clean",
+            targets: ["Clean"]
         )
     ],
     targets: [
         .target(
-            name: "MoleUICore",
+            name: "CleanCore",
             dependencies: [],
             linkerSettings: [
                 .linkedFramework("IOKit"),
@@ -26,12 +26,12 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "MoleUI",
-            dependencies: ["MoleUICore"]
+            name: "Clean",
+            dependencies: ["CleanCore"]
         ),
         .testTarget(
-            name: "MoleUICoreTests",
-            dependencies: ["MoleUICore"]
+            name: "CleanCoreTests",
+            dependencies: ["CleanCore"]
         )
     ]
 )

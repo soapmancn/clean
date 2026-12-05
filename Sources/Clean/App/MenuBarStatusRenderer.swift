@@ -1,5 +1,5 @@
 import AppKit
-import MoleUICore
+import CleanCore
 
 @MainActor
 public enum MenuBarStatusRenderer {

@@ -1,36 +1,32 @@
+import Darwin
 import Foundation
 
 public final class ConfigStore: @unchecked Sendable {
     public static let shared = ConfigStore()
 
-    private let configDirectory: URL
+    public let configDirectory: URL
+    private let homeDirectory: URL
     private let fileManager: FileManager
 
-    public init(configDirectory: URL? = nil, fileManager: FileManager = .default) {
+    public init(
+        configDirectory: URL? = nil,
+        homeDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) {
         self.fileManager = fileManager
+        let resolvedHome = homeDirectory ?? fileManager.homeDirectoryForCurrentUser
+        self.homeDirectory = resolvedHome
         if let configDirectory {
             self.configDirectory = configDirectory
         } else {
-            self.configDirectory = fileManager.homeDirectoryForCurrentUser
-                .appendingPathComponent(".config", isDirectory: true)
-                .appendingPathComponent("mole", isDirectory: true)
+            let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? resolvedHome.appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.configDirectory = appSupport.appendingPathComponent("Clean", isDirectory: true)
         }
     }
 
     public var cleanWhitelistURL: URL {
-        configDirectory.appendingPathComponent("whitelist")
-    }
-
-    public var optimizeWhitelistURL: URL {
-        configDirectory.appendingPathComponent("whitelist_optimize")
-    }
-
-    public var purgePathsURL: URL {
-        configDirectory.appendingPathComponent("purge_paths")
-    }
-
-    public var cleanPreviewFileURL: URL {
-        configDirectory.appendingPathComponent("clean-list.txt")
+        configDirectory.appendingPathComponent("whitelist.txt")
     }
 
     // MARK: - Clean Whitelist
@@ -41,9 +37,8 @@ public final class ConfigStore: @unchecked Sendable {
 
     public func saveCleanWhitelist(_ patterns: [String]) throws {
         let header = """
-        # Mole Whitelist - Protected paths won't be deleted
-        # Saved selections replace optional defaults; built-in safety protections still apply.
-        # Add one pattern per line to keep items safe.
+        # Clean Whitelist - Protected paths won't be deleted
+        # Add one path or glob pattern per line to keep items safe.
         """
         try writeLines(patterns, to: cleanWhitelistURL, header: header)
     }
@@ -64,26 +59,50 @@ public final class ConfigStore: @unchecked Sendable {
         try saveCleanWhitelist(current)
     }
 
-    // MARK: - Optimize Whitelist
+    public func isWhitelisted(path: String, patterns: [String]? = nil) -> Bool {
+        let activePatterns = patterns ?? loadCleanWhitelist()
+        guard !activePatterns.isEmpty else { return false }
 
-    public func loadOptimizeWhitelist() -> Set<String> {
-        Set(readLines(from: optimizeWhitelistURL))
+        let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        let homePath = homeDirectory.standardizedFileURL.path
+
+        for rawPattern in activePatterns {
+            let expanded = expandPattern(rawPattern, homePath: homePath)
+            guard !expanded.isEmpty else { continue }
+
+            if expanded == normalizedPath {
+                return true
+            }
+
+            if expanded.hasSuffix("/*") {
+                let prefix = String(expanded.dropLast(2))
+                if normalizedPath == prefix || normalizedPath.hasPrefix(prefix + "/") {
+                    return true
+                }
+            }
+
+            if fnmatch(expanded, normalizedPath, 0) == 0 {
+                return true
+            }
+        }
+        return false
     }
 
-    public func saveOptimizeWhitelist(_ disabledTaskIDs: Set<String>) throws {
-        let header = "# Mole Optimization Whitelist - These checks will be skipped during optimization"
-        try writeLines(disabledTaskIDs.sorted(), to: optimizeWhitelistURL, header: header)
-    }
-
-    // MARK: - Purge Paths
-
-    public func loadPurgePaths() -> [String] {
-        readLines(from: purgePathsURL)
-    }
-
-    public func savePurgePaths(_ paths: [String]) throws {
-        let header = "# Mole Purge Paths - Directories scanned for heavy project artifacts (one per line)"
-        try writeLines(paths, to: purgePathsURL, header: header)
+    private func expandPattern(_ rawPattern: String, homePath: String) -> String {
+        var value = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("$HOME/") {
+            value = homePath + String(value.dropFirst("$HOME".count))
+        } else if value == "$HOME" {
+            value = homePath
+        } else if value.hasPrefix("~/") {
+            value = homePath + String(value.dropFirst(1))
+        } else if value == "~" {
+            value = homePath
+        }
+        if value.hasSuffix("/") && value.count > 1 {
+            value.removeLast()
+        }
+        return value
     }
 
     // MARK: - Helpers
@@ -112,13 +131,12 @@ public final class ConfigStore: @unchecked Sendable {
         try body.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    // MARK: - Built-in Preset Catalog (from Mole whitelist.sh)
+    // MARK: - Built-in Preset Catalog
 
     public static let whitelistPresets: [WhitelistPreset] = [
         WhitelistPreset(name: "Apple 邮件缓存", pattern: "$HOME/Library/Caches/com.apple.mail/*", category: "系统"),
         WhitelistPreset(name: "Xcode DerivedData 编译缓存", pattern: "$HOME/Library/Developer/Xcode/DerivedData/*", category: "IDE"),
         WhitelistPreset(name: "Xcode 内部缓存", pattern: "$HOME/Library/Caches/com.apple.dt.Xcode/*", category: "IDE"),
-        WhitelistPreset(name: "JetBrains 系列 IDE 数据", pattern: "$HOME/Library/Application Support/JetBrains/*", category: "IDE"),
         WhitelistPreset(name: "JetBrains 系列 IDE 缓存", pattern: "$HOME/Library/Caches/JetBrains/*", category: "IDE"),
         WhitelistPreset(name: "VS Code 运行时缓存", pattern: "$HOME/Library/Application Support/Code/Cache/*", category: "IDE"),
         WhitelistPreset(name: "Cursor 编辑器缓存", pattern: "$HOME/Library/Caches/com.todesktop.230313mzl4w4u92/*", category: "IDE"),

@@ -1,5 +1,5 @@
 import Charts
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 public struct StatusView: View {

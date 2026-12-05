@@ -1,4 +1,4 @@
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 public struct MainWindowView: View {
@@ -6,10 +6,6 @@ public struct MainWindowView: View {
 
     @StateObject private var cleanVM = CleanViewModel()
     @StateObject private var uninstallVM = UninstallViewModel()
-    @StateObject private var optimizeVM = OptimizeViewModel()
-    @StateObject private var analyzeVM = AnalyzeViewModel()
-    @StateObject private var toolsVM = ToolsViewModel()
-    @StateObject private var historyVM = HistoryViewModel()
 
     public init() {}
 
@@ -63,7 +59,7 @@ public struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top titlebar drag spacing + Mole brand header
+            // Top titlebar drag spacing + Clean brand header
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -78,14 +74,14 @@ public struct MainWindowView: View {
                         .foregroundStyle(Color(hex: 0x111317))
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Mole")
+                    Text("Clean")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundStyle(MoleTheme.textPrimary)
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(appState.isCLIAvailable ? MoleTheme.emerald : MoleTheme.coral)
+                            .fill(MoleTheme.emerald)
                             .frame(width: 6, height: 6)
-                        Text(appState.isCLIAvailable ? "CLI v\(appState.cliVersion)" : "未安装 CLI")
+                        Text("macOS 原生引擎")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(MoleTheme.textSecondary)
                     }
@@ -182,16 +178,8 @@ public struct MainWindowView: View {
             CleanView(viewModel: cleanVM)
         case .uninstall:
             UninstallView(viewModel: uninstallVM)
-        case .optimize:
-            OptimizeView(viewModel: optimizeVM)
-        case .analyze:
-            AnalyzeView(viewModel: analyzeVM)
         case .status:
             StatusView(viewModel: appState.systemMonitor)
-        case .tools:
-            ToolsView(viewModel: toolsVM)
-        case .history:
-            HistoryView(viewModel: historyVM)
         }
     }
 

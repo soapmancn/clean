@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_NAME="MoleUI"
-DISPLAY_NAME="Mole"
-BUNDLE_ID="fit.mole.ui"
+APP_NAME="Clean"
+DISPLAY_NAME="Clean"
+BUNDLE_ID="app.clean.macos"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -32,7 +32,7 @@ if [[ ! -x "$BIN_PATH" ]]; then
 fi
 
 echo "==> Assembling $APP_BUNDLE..."
-rm -rf "$APP_BUNDLE"
+rm -rf "$BUILD_DIR/MoleUI.app" "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"

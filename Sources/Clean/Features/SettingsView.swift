@@ -1,5 +1,5 @@
 import AppKit
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 public struct SettingsView: View {
@@ -7,17 +7,12 @@ public struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTab: SettingsTab = .general
-    @State private var customCLIPath: String = UserDefaults.standard.string(forKey: MoleCLIRunner.customPathDefaultsKey) ?? ""
-    @State private var touchIDEnabled: Bool = false
-
     @State private var whitelistPatterns: [String] = []
     @State private var newPattern: String = ""
-    @State private var purgePaths: [String] = []
 
     enum SettingsTab: String, CaseIterable {
         case general = "常规设置"
         case whitelist = "清理白名单"
-        case purge = "项目路径"
     }
 
     public init() {}
@@ -25,7 +20,7 @@ public struct SettingsView: View {
     public var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Mole 设置与白名单")
+                Text("Clean 设置与白名单")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                 Spacer()
                 Picker("", selection: $selectedTab) {
@@ -34,7 +29,7 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 340)
+                .frame(width: 240)
 
                 Spacer()
 
@@ -58,7 +53,6 @@ public struct SettingsView: View {
                     switch selectedTab {
                     case .general: generalTab
                     case .whitelist: whitelistTab
-                    case .purge: purgeTab
                     }
                 }
                 .padding(20)
@@ -124,47 +118,19 @@ public struct SettingsView: View {
             }
 
             GlassCard(padding: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Mole CLI 集成状态")
-                        .font(.system(size: 14, weight: .bold))
-
-                    HStack {
-                        Text("已检测到可执行文件：")
-                            .foregroundStyle(MoleTheme.textSecondary)
-                        Text(appState.isCLIAvailable ? "\(appState.cliPath)（v\(appState.cliVersion)）" : "未找到")
-                            .font(.system(size: 12, design: .monospaced))
-                        Spacer()
-                        SecondaryOutlineButton("重新检测") {
-                            Task { await appState.refreshCLIStatus() }
-                        }
-                    }
-
-                    HStack {
-                        TextField("可选：自定义 `mo` 路径（例如 /opt/homebrew/bin/mo）", text: $customCLIPath)
-                            .textFieldStyle(.roundedBorder)
-                        SecondaryOutlineButton("保存路径") {
-                            UserDefaults.standard.set(customCLIPath, forKey: MoleCLIRunner.customPathDefaultsKey)
-                            Task { await appState.refreshCLIStatus() }
-                        }
-                    }
-                }
-            }
-
-            GlassCard(padding: 16) {
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("sudo 触控 ID 验证（mo touchid）")
+                        Text("原生引擎与数据")
                             .font(.system(size: 14, weight: .bold))
-                        Text(touchIDEnabled
-                             ? "已在 PAM 中启用 pam_tid.so，在终端执行管理员清理/优化时可直接使用指纹授权。"
-                             : "可为终端 sudo 授权配置触控 ID，免去手动输入密码。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(MoleTheme.textSecondary)
+                        Text("macOS 原生模式 · 无需第三方 CLI，白名单保存于本地应用支持目录。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MoleTheme.textSecondary)
                     }
                     Spacer()
-                    StatusPill(touchIDEnabled ? "已启用" : "未启用", color: touchIDEnabled ? MoleTheme.emerald : MoleTheme.amber)
-                    SecondaryOutlineButton("在终端中配置", systemImage: "touchid") {
-                        MoleCLIRunner.openInTerminal(command: "mo touchid")
+                    SecondaryOutlineButton("打开白名单目录", systemImage: "folder") {
+                        let dir = ConfigStore.shared.configDirectory
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(dir)
                     }
                 }
             }
@@ -175,7 +141,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             GlassCard(padding: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("受保护路径（~/.config/mole/whitelist）")
+                    Text("受保护路径（Clean 白名单）")
                         .font(.system(size: 14, weight: .bold))
 
                     HStack {
@@ -188,7 +154,7 @@ public struct SettingsView: View {
                     }
 
                     if whitelistPatterns.isEmpty {
-                        Text("当前使用 Mole 内置默认保护规则；添加任意自定义规则后将生成专属白名单文件。")
+                        Text("当前使用 Clean 内置默认保护规则；添加任意自定义规则后将生成专属白名单文件。")
                             .font(.system(size: 12))
                             .foregroundStyle(MoleTheme.textSecondary)
                     } else {
@@ -244,54 +210,8 @@ public struct SettingsView: View {
         }
     }
 
-    private var purgeTab: some View {
-        GlassCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("项目构建扫描目录（~/.config/mole/purge_paths）")
-                            .font(.system(size: 14, weight: .bold))
-                        Text("供 `mo purge` 与「项目构建清理」工具扫描的本地代码目录。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(MoleTheme.textSecondary)
-                    }
-                    Spacer()
-                    PrimaryGradientButton("添加文件夹...", systemImage: "folder.badge.plus") {
-                        pickPurgeFolder()
-                    }
-                }
-
-                if purgePaths.isEmpty {
-                    Text("暂未保存自定义路径（默认扫描 ~/Developer、~/Projects、~/Code、~/Workspace、~/GitHub、~/Documents）。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(MoleTheme.textSecondary)
-                } else {
-                    ForEach(purgePaths, id: \.self) { path in
-                        HStack {
-                            Image(systemName: "folder.fill").foregroundStyle(MoleTheme.violet)
-                            Text(path).font(.system(size: 12, design: .monospaced))
-                            Spacer()
-                            Button {
-                                purgePaths.removeAll { $0 == path }
-                                try? ConfigStore.shared.savePurgePaths(purgePaths)
-                            } label: {
-                                Image(systemName: "trash").foregroundStyle(MoleTheme.coral)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
-        }
-    }
-
     private func loadData() {
         whitelistPatterns = ConfigStore.shared.loadCleanWhitelist()
-        purgePaths = ConfigStore.shared.loadPurgePaths()
-        Task {
-            touchIDEnabled = await MoleCLIRunner.shared.checkTouchIDEnabled()
-        }
     }
 
     private func addWhitelist(_ pattern: String) {
@@ -302,19 +222,5 @@ public struct SettingsView: View {
     private func removeWhitelist(_ pattern: String) {
         try? ConfigStore.shared.removeCleanWhitelistPattern(pattern)
         whitelistPatterns = ConfigStore.shared.loadCleanWhitelist()
-    }
-
-    private func pickPurgeFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "添加目录"
-        if panel.runModal() == .OK, let url = panel.url {
-            if !purgePaths.contains(url.path) {
-                purgePaths.append(url.path)
-                try? ConfigStore.shared.savePurgePaths(purgePaths)
-            }
-        }
     }
 }

@@ -1,6 +1,6 @@
 import AppKit
 import Charts
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 // MARK: - Native macOS Frosted / Liquid Glass Helpers

@@ -1,5 +1,5 @@
 import AppKit
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 public struct MenuBarHUDView: View {
@@ -209,8 +209,8 @@ public struct MenuBarHUDView: View {
             // Monochrome Quick Action Pills
             HStack(spacing: 6) {
                 quickJumpButton("深度清理", icon: "sparkles", tab: .clean)
-                quickJumpButton("系统优化", icon: "bolt.shield", tab: .optimize)
-                quickJumpButton("空间分析", icon: "chart.pie", tab: .analyze)
+                quickJumpButton("应用卸载", icon: "shippingbox.and.arrow.backward", tab: .uninstall)
+                quickJumpButton("系统状态", icon: "waveform.path.ecg", tab: .status)
             }
 
             Divider().overlay(MoleTheme.border)

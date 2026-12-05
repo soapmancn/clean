@@ -1,5 +1,5 @@
 import AppKit
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 @MainActor
@@ -19,53 +19,40 @@ public final class CleanViewModel: ObservableObject {
     @Published public var consoleOutput: String = ""
     @Published public var isConsoleExpanded: Bool = false
     @Published public var externalVolumePath: String?
+    @Published public var moveToTrash: Bool = true
     @Published public var lastFreedSummary: String?
     @Published public var showCleanConfirm: Bool = false
     @Published public var statusLine: String = "准备就绪，可扫描系统缓存、日志与无主残留文件。"
 
+    private var scanTask: Task<Void, Never>?
+    private var cleanTask: Task<Void, Never>?
+
     public init() {}
 
     public func scanMac(externalPath: String? = nil) {
+        scanTask?.cancel()
+        cleanTask?.cancel()
+
         externalVolumePath = externalPath
         phase = .scanning
         consoleOutput = ""
         lastFreedSummary = nil
         statusLine = externalPath == nil ? "正在扫描用户与开发者缓存..." : "正在扫描外接存储卷..."
 
-        Task {
-            var args = ["clean", "--dry-run"]
-            if let externalPath {
-                args.append(contentsOf: ["--external", externalPath])
-            }
+        scanTask = Task {
             do {
-                let result = try await MoleCLIRunner.shared.run(arguments: args) { [weak self] chunk in
+                let parsed = try await NativeCleanerEngine.shared.scan(
+                    externalVolumePath: externalPath
+                ) { [weak self] chunk in
                     Task { @MainActor in
-                        self?.consoleOutput += chunk
+                        guard let self else { return }
+                        self.consoleOutput += chunk
                         if let last = chunk.split(separator: "\n").last {
-                            self?.statusLine = String(last).trimmingCharacters(in: .whitespaces)
+                            self.statusLine = String(last).trimmingCharacters(in: .whitespaces)
                         }
                     }
                 }
-                let combined = ANSIStripper.strip(result.combinedOutput)
-                if consoleOutput.isEmpty { consoleOutput = combined }
-
-                let previewURL = ConfigStore.shared.cleanPreviewFileURL
-                let parsed: CleanPreviewResult
-                if result.exitCode == 0,
-                   let fileText = try? String(contentsOf: previewURL, encoding: .utf8),
-                   !fileText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    parsed = CleanPreviewParser.parse(
-                        previewFileContent: fileText,
-                        rawOutput: combined,
-                        previewFilePath: previewURL.path
-                    )
-                } else if result.exitCode == 0 {
-                    parsed = CleanPreviewParser.parse(stdout: combined, previewFilePath: nil)
-                } else {
-                    phase = .failed(extractFailureReason(from: combined, exitCode: result.exitCode))
-                    isConsoleExpanded = true
-                    return
-                }
+                guard !Task.isCancelled else { return }
 
                 previewResult = parsed
                 expandedCategories = Set(parsed.categories.prefix(3).map(\.id))
@@ -73,6 +60,9 @@ public final class CleanViewModel: ObservableObject {
                 statusLine = parsed.categories.isEmpty
                     ? "你的 Mac 非常干净，暂无需要清理的垃圾！"
                     : "在 \(parsed.categories.count) 个分类中共发现 \(ByteFormatter.format(parsed.totalBytes)) 可释放空间。"
+            } catch is CancellationError {
+                phase = .idle
+                statusLine = "已取消扫描。"
             } catch {
                 phase = .failed(error.localizedDescription)
                 isConsoleExpanded = true
@@ -81,72 +71,78 @@ public final class CleanViewModel: ObservableObject {
     }
 
     public func executeClean() {
+        guard let result = previewResult else { return }
+        cleanTask?.cancel()
+
         phase = .cleaning
         consoleOutput = ""
-        statusLine = "正在安全清理缓存与残留项目..."
+        statusLine = moveToTrash ? "正在将选中缓存与残留移至废纸篓..." : "正在直接删除选中缓存与残留..."
 
-        Task {
-            var args = ["clean"]
-            if let externalVolumePath {
-                args.append(contentsOf: ["--external", externalVolumePath])
-            }
-            do {
-                let beforeBytes = previewResult?.totalBytes ?? 0
-                let result = try await MoleCLIRunner.shared.run(arguments: args) { [weak self] chunk in
-                    Task { @MainActor in
-                        self?.consoleOutput += chunk
-                    }
+        let allItems = result.categories.flatMap(\.items)
+        let useTrash = moveToTrash
+
+        cleanTask = Task {
+            let execution = await NativeCleanerEngine.shared.clean(
+                items: allItems,
+                moveToTrash: useTrash
+            ) { [weak self] chunk in
+                Task { @MainActor in
+                    self?.consoleOutput += chunk
                 }
-                let combined = ANSIStripper.strip(result.combinedOutput)
-                if consoleOutput.isEmpty { consoleOutput = combined }
+            }
+            guard !Task.isCancelled else { return }
 
-                if result.exitCode == 0 {
-                    lastFreedSummary = extractFreedSummary(from: combined) ?? (beforeBytes > 0 ? "已释放约 \(ByteFormatter.format(beforeBytes)) 空间" : "清理完成")
-                    phase = .completed
-                    statusLine = lastFreedSummary ?? "清理完成"
+            if execution.failedItems.isEmpty || execution.trashedCount + execution.removedCount > 0 {
+                let count = execution.trashedCount + execution.removedCount
+                if execution.failedItems.isEmpty {
+                    lastFreedSummary = "已清理 \(count) 项，释放约 \(ByteFormatter.format(execution.freedBytes))"
                 } else {
-                    phase = .failed(extractFailureReason(from: combined, exitCode: result.exitCode))
+                    lastFreedSummary = "已清理 \(count) 项（\(execution.failedItems.count) 项未移除），释放约 \(ByteFormatter.format(execution.freedBytes))"
                     isConsoleExpanded = true
                 }
-            } catch {
-                phase = .failed(error.localizedDescription)
+                phase = .completed
+                statusLine = lastFreedSummary ?? "清理完成"
+            } else {
+                phase = .failed(execution.failedItems.first?.reason ?? "未能清理任何项目")
                 isConsoleExpanded = true
             }
         }
     }
 
+    public func cancelCurrentOperation() {
+        scanTask?.cancel()
+        scanTask = nil
+        cleanTask?.cancel()
+        cleanTask = nil
+        phase = .idle
+        statusLine = "已取消当前操作。"
+    }
+
     public func addToWhitelist(item: CleanItem, appState: AppState) {
         do {
             try ConfigStore.shared.addCleanWhitelistPattern(item.path)
-            appState.showToast("已将「\(item.displayName)」加入 Mole 保护白名单")
+            if let current = previewResult {
+                let updatedCategories: [CleanCategory] = current.categories.compactMap { category in
+                    let remaining = category.items.filter { $0.path != item.path }
+                    guard !remaining.isEmpty else { return nil }
+                    return CleanCategory(name: category.name, items: remaining, safetyLevel: category.safetyLevel)
+                }
+                let updatedBytes = updatedCategories.reduce(0) { $0 + $1.totalBytes }
+                let updatedCount = updatedCategories.reduce(0) { $0 + $1.items.count }
+                previewResult = CleanPreviewResult(
+                    categories: updatedCategories,
+                    totalBytes: updatedBytes,
+                    totalItems: updatedCount,
+                    rawOutput: current.rawOutput
+                )
+                statusLine = updatedCategories.isEmpty
+                    ? "所有项目均已在白名单保护中。"
+                    : "在 \(updatedCategories.count) 个分类中共发现 \(ByteFormatter.format(updatedBytes)) 可释放空间。"
+            }
+            appState.showToast("已将「\(item.displayName)」加入 Clean 保护白名单")
         } catch {
             appState.showToast("更新白名单失败：\(error.localizedDescription)", isError: true)
         }
-    }
-
-    public func openAdminCleanInTerminal() {
-        let cmd = externalVolumePath.map { "mo clean --external \"\($0)\"" } ?? "mo clean"
-        MoleCLIRunner.openInTerminal(command: cmd)
-    }
-
-    private func extractFreedSummary(from output: String) -> String? {
-        for line in output.components(separatedBy: .newlines).reversed() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.localizedCaseInsensitiveContains("Space freed") ||
-                trimmed.localizedCaseInsensitiveContains("freed") ||
-                trimmed.localizedCaseInsensitiveContains("Cleanup complete") {
-                return trimmed
-            }
-        }
-        return nil
-    }
-
-    private func extractFailureReason(from output: String, exitCode: Int32) -> String {
-        let lines = output
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return lines.last ?? "mo clean 退出状态码为 \(exitCode)"
     }
 }
 
@@ -182,15 +178,15 @@ public struct CleanView: View {
             isPresented: $viewModel.showCleanConfirm,
             titleVisibility: .visible
         ) {
-            Button("立即清理", role: .destructive) {
+            Button(viewModel.moveToTrash ? "移至废纸篓" : "立即永久删除", role: .destructive) {
                 viewModel.executeClean()
             }
             Button("取消", role: .cancel) {}
         } message: {
             if let result = viewModel.previewResult {
-                Text("Mole 将清理共 \(result.categories.count) 个分类，预计释放约 \(ByteFormatter.format(result.totalBytes))。白名单保护路径不会被删除。")
+                Text("Clean 将\(viewModel.moveToTrash ? "移至废纸篓" : "直接删除")共 \(result.categories.count) 个分类，预计释放约 \(ByteFormatter.format(result.totalBytes))。白名单保护路径不会被删除。")
             } else {
-                Text("Mole 将执行用户级深度清理，白名单保护路径不会被删除。")
+                Text("Clean 将执行原生深度清理，白名单保护路径不会被删除。")
             }
         }
     }
@@ -244,6 +240,12 @@ public struct CleanView: View {
 
                 VStack(alignment: .trailing, spacing: 8) {
                     HStack(spacing: 8) {
+                        if viewModel.phase == .scanning || viewModel.phase == .cleaning {
+                            SecondaryOutlineButton("取消", systemImage: "xmark") {
+                                viewModel.cancelCurrentOperation()
+                            }
+                        }
+
                         SecondaryOutlineButton(
                             "外接磁盘...",
                             systemImage: "externaldrive",
@@ -275,14 +277,10 @@ public struct CleanView: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
 
-                    Button {
-                        viewModel.openAdminCleanInTerminal()
-                    } label: {
-                        Label("在终端以管理员权限（sudo）运行", systemImage: "terminal")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(MoleTheme.textMuted)
-                    }
-                    .buttonStyle(.plain)
+                    Toggle("移至废纸篓（可恢复）", isOn: $viewModel.moveToTrash)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MoleTheme.textMuted)
                 }
             }
         }
@@ -302,7 +300,7 @@ public struct CleanView: View {
                     Text(viewModel.phase == .scanning ? "正在分析应用缓存、浏览器残留与构建产物..." : "正在安全清理选中项目...")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(MoleTheme.textPrimary)
-                    Text("Mole 会先完成完整预览扫描再展示结果，确保删除前每一项路径都清晰可核对。")
+                    Text("Clean 会先完成完整预览扫描再展示结果，确保删除前每一项路径都清晰可核对。")
                         .font(.system(size: 12.5))
                         .foregroundStyle(MoleTheme.textSecondary)
                 }
@@ -366,8 +364,8 @@ public struct CleanView: View {
                             .foregroundStyle(MoleTheme.textSecondary)
                     }
                     Spacer()
-                    SecondaryOutlineButton("在终端中运行", systemImage: "terminal") {
-                        viewModel.openAdminCleanInTerminal()
+                    SecondaryOutlineButton("重新扫描", systemImage: "arrow.clockwise") {
+                        viewModel.scanMac(externalPath: viewModel.externalVolumePath)
                     }
                 }
             }
@@ -380,7 +378,7 @@ public struct CleanView: View {
                 icon: "checkmark.shield.fill",
                 color: MoleTheme.emerald,
                 title: "先预览、再清理",
-                body: "Dry-Run 预览模式会先检测缓存、日志与浏览器残留并生成可核对清单，确认后再执行删除。"
+                body: "原生安全扫描会先检测缓存、日志与浏览器残留并生成可核对清单，默认移至废纸篓，确认后再清理。"
             )
             infoCard(
                 icon: "hammer.fill",
@@ -391,8 +389,8 @@ public struct CleanView: View {
             infoCard(
                 icon: "lock.doc.fill",
                 color: MoleTheme.cyan,
-                title: "原生白名单同步",
-                body: "任意项目均可一键加入保护，直接同步写入 ~/.config/mole/whitelist，后续自动跳过。"
+                title: "原生白名单保护",
+                body: "任意项目均可一键加入保护白名单，保存在本地应用支持目录中，后续扫描自动跳过。"
             )
         }
     }
@@ -491,7 +489,7 @@ public struct CleanView: View {
                                         .foregroundStyle(MoleTheme.textMuted)
                                 }
                                 .buttonStyle(.plain)
-                                .help("加入 ~/.config/mole/whitelist 保护白名单")
+                                .help("加入 Clean 保护白名单")
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)

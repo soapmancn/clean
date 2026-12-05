@@ -1,5 +1,5 @@
 import AppKit
-import MoleUICore
+import CleanCore
 import SwiftUI
 
 @MainActor
@@ -55,7 +55,12 @@ public final class UninstallViewModel: ObservableObject {
         }
         switch sortOrder {
         case .size:
-            return list.sorted { $0.sizeBytes > $1.sizeBytes }
+            return list.sorted {
+                if $0.sizeBytes != $1.sizeBytes {
+                    return $0.sizeBytes > $1.sizeBytes
+                }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
         case .name:
             return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
@@ -69,85 +74,35 @@ public final class UninstallViewModel: ObservableObject {
 
     public func loadApps() {
         loadTask?.cancel()
-        let showSpinner = apps.isEmpty
-        isLoadingApps = showSpinner
+        isLoadingApps = apps.isEmpty
         errorMessage = nil
 
         loadTask = Task {
-            if apps.isEmpty {
-                let fastApps = await Task.detached(priority: .userInitiated) {
-                    Self.quickScanApplications()
-                }.value
-                guard !Task.isCancelled else { return }
-                if !fastApps.isEmpty {
-                    apps = fastApps
-                    isLoadingApps = false
-                    if selectedApp == nil, let first = filteredApps.first {
-                        selectedApp = first
-                        inspectApp(first)
-                    }
-                }
-            }
+            let quickList = await Task.detached(priority: .userInitiated) {
+                NativeUninstallerEngine.shared.quickScanInstalledApps()
+            }.value
+            guard !Task.isCancelled else { return }
 
-            do {
-                let result = try await MoleCLIRunner.shared.run(arguments: ["uninstall", "--list"])
-                guard !Task.isCancelled else { return }
-                let parsed = try MoleJSONParser.parseInstalledApps(result.stdout)
-                if !parsed.isEmpty {
-                    apps = parsed
-                }
-                if let current = selectedApp,
-                   let refreshed = apps.first(where: { $0.path == current.path || $0.id == current.id }) {
-                    selectedApp = refreshed
-                } else if selectedApp == nil {
-                    selectedApp = filteredApps.first
-                    if let first = selectedApp {
-                        inspectApp(first)
-                    }
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                if apps.isEmpty {
-                    errorMessage = error.localizedDescription
-                }
-            }
+            apps = quickList
             isLoadingApps = false
-        }
-    }
 
-    private nonisolated static func quickScanApplications() -> [InstalledApp] {
-        let fm = FileManager.default
-        let dirs = [
-            URL(fileURLWithPath: "/Applications"),
-            fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-        ]
-        var results: [InstalledApp] = []
-        var seen = Set<String>()
-
-        for dir in dirs {
-            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-                continue
+            if let current = selectedApp,
+               let refreshed = apps.first(where: { $0.path == current.path }) {
+                selectedApp = refreshed
+            } else if selectedApp == nil, let first = filteredApps.first {
+                selectedApp = first
+                inspectApp(first)
             }
-            for url in items where url.pathExtension == "app" {
-                guard seen.insert(url.path).inserted else { continue }
-                let bundle = Bundle(url: url)
-                let info = bundle?.infoDictionary
-                let displayName = (info?["CFBundleDisplayName"] as? String)
-                    ?? (info?["CFBundleName"] as? String)
-                    ?? url.deletingPathExtension().lastPathComponent
-                let bundleId = bundle?.bundleIdentifier ?? "unknown"
-                results.append(InstalledApp(
-                    name: displayName,
-                    bundleId: bundleId,
-                    source: "App",
-                    uninstallName: displayName,
-                    path: url.path,
-                    size: "--"
-                ))
+
+            let sizedApps = await NativeUninstallerEngine.shared.populateSizes(for: quickList)
+            guard !Task.isCancelled else { return }
+
+            apps = sizedApps
+            if let current = selectedApp,
+               let refreshed = apps.first(where: { $0.path == current.path }) {
+                selectedApp = refreshed
             }
         }
-        return results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     public func selectApp(_ app: InstalledApp) {
@@ -170,26 +125,14 @@ public final class UninstallViewModel: ObservableObject {
 
         let withData = includePersonalData
         inspectTask = Task {
-            var args = ["uninstall", "--dry-run"]
-            if withData { args.append("--with-data") }
-            args.append(app.uninstallName)
-
-            do {
-                let result = try await MoleCLIRunner.shared.run(arguments: args)
-                guard !Task.isCancelled else { return }
-                let parsed = UninstallPreviewParser.parse(appName: app.name, output: result.combinedOutput)
-                previewCache[cacheKey] = parsed
-                if selectedApp?.path == app.path {
-                    preview = parsed
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                if selectedApp?.path == app.path {
-                    errorMessage = error.localizedDescription
-                }
-            }
+            let scanned = await NativeUninstallerEngine.shared.scanLeftovers(
+                for: app,
+                includePersonalData: withData
+            )
+            guard !Task.isCancelled else { return }
+            previewCache[cacheKey] = scanned
             if selectedApp?.path == app.path {
+                preview = scanned
                 isScanningLeftovers = false
             }
         }
@@ -201,45 +144,35 @@ public final class UninstallViewModel: ObservableObject {
         isUninstalling = true
         consoleOutput = ""
 
-        let withData = includePersonalData
+        let items = preview?.items ?? [
+            UninstallLeftoverItem(path: app.path, sizeDisplay: app.size, sizeBytes: app.sizeBytes, kind: .appBundle)
+        ]
         let permanent = permanentDelete
-        uninstallTask = Task {
-            var args = ["uninstall"]
-            if withData { args.append("--with-data") }
-            if permanent { args.append("--permanent") }
-            args.append(app.uninstallName)
 
-            do {
-                let result = try await MoleCLIRunner.shared.runInPTY(
-                    arguments: args,
-                    autoConfirmSubstring: "Enter confirm"
-                ) { [weak self] chunk in
-                    Task { @MainActor in
-                        self?.consoleOutput += chunk
-                    }
+        uninstallTask = Task {
+            let result = await NativeUninstallerEngine.shared.uninstall(
+                app: app,
+                items: items,
+                permanent: permanent
+            ) { [weak self] chunk in
+                Task { @MainActor in
+                    self?.consoleOutput += chunk
                 }
-                guard !Task.isCancelled else { return }
-                if result.exitCode == 0 {
-                    appState.showToast("已卸载 \(app.name)")
-                    previewCache = previewCache.filter { !$0.key.hasPrefix(app.path + "::") }
-                    selectedApp = nil
-                    preview = nil
-                    loadApps()
-                } else {
-                    isConsoleExpanded = true
-                    appState.showToast("卸载退出状态码 \(result.exitCode)，请查看日志或在终端中运行", isError: true)
-                }
-            } catch is CancellationError {
-                appState.showToast("已取消卸载 \(app.name)")
-            } catch MoleCLIError.requiresInteractiveAuth {
-                isConsoleExpanded = true
-                appState.showToast("该应用需要管理员权限，已在终端打开卸载窗口")
-                openInTerminal(app)
-            } catch {
-                isConsoleExpanded = true
-                appState.showToast(error.localizedDescription, isError: true)
             }
+            guard !Task.isCancelled else { return }
+
             isUninstalling = false
+            if result.failedItems.isEmpty {
+                appState.showToast("已卸载 \(app.name)，释放约 \(ByteFormatter.format(result.freedBytes))")
+                previewCache = previewCache.filter { !$0.key.hasPrefix(app.path + "::") }
+                selectedApp = nil
+                preview = nil
+                loadApps()
+            } else {
+                isConsoleExpanded = true
+                appState.showToast("部分项目未能删除（\(result.failedItems.count) 项），请查看日志", isError: true)
+                loadApps()
+            }
         }
     }
 
@@ -247,14 +180,6 @@ public final class UninstallViewModel: ObservableObject {
         uninstallTask?.cancel()
         uninstallTask = nil
         isUninstalling = false
-    }
-
-    public func openInTerminal(_ app: InstalledApp) {
-        var parts = ["mo", "uninstall"]
-        if includePersonalData { parts.append("--with-data") }
-        if permanentDelete { parts.append("--permanent") }
-        parts.append("\"\(app.uninstallName)\"")
-        MoleCLIRunner.openInTerminal(command: parts.joined(separator: " "))
     }
 }
 
@@ -303,7 +228,7 @@ public struct UninstallView: View {
         } message: {
             Text(viewModel.permanentDelete
                  ? "此操作将跳过废纸篓并直接永久删除应用本体与残留文件。"
-                 : "应用本体及相关偏好设置、缓存残留将被移至 macOS 废纸篓，随时可恢复。")
+                 : "应用本体及相关缓存残留将被移至 macOS 废纸篓，随时可恢复。")
         }
     }
 
@@ -489,14 +414,14 @@ public struct UninstallView: View {
                             HStack(spacing: 20) {
                                 Toggle("包含个人数据", isOn: $viewModel.includePersonalData)
                                     .toggleStyle(.switch)
-                                    .help("--with-data：同时清理个人数据目录")
+                                    .help("同时检索偏好设置、Application Support 与沙盒容器数据")
                                     .onChange(of: viewModel.includePersonalData) { _, _ in
                                         viewModel.inspectApp(app, force: true)
                                     }
 
                                 Toggle("彻底删除", isOn: $viewModel.permanentDelete)
                                     .toggleStyle(.switch)
-                                    .help("--permanent：跳过废纸篓直接删除")
+                                    .help("跳过废纸篓直接从磁盘移除")
 
                                 Spacer()
                             }
@@ -508,9 +433,6 @@ public struct UninstallView: View {
                                     SecondaryOutlineButton("取消", systemImage: "xmark") {
                                         viewModel.cancelUninstall()
                                     }
-                                }
-                                SecondaryOutlineButton("在终端运行", systemImage: "terminal") {
-                                    viewModel.openInTerminal(app)
                                 }
 
                                 PrimaryGradientButton(
@@ -558,7 +480,7 @@ public struct UninstallView: View {
                                 }
 
                                 if preview.items.isEmpty && !viewModel.isScanningLeftovers {
-                                    Text("未检测到额外关联残留，或该应用需要在终端中进行交互核对。")
+                                    Text("未检测到额外关联残留。")
                                         .font(.system(size: 12.5))
                                         .foregroundStyle(MoleTheme.textSecondary)
                                 } else {
@@ -580,7 +502,7 @@ public struct UninstallView: View {
                                     }
                                 }
                             } else if viewModel.isScanningLeftovers {
-                                Text("正在调用 `mo uninstall --dry-run` 深度检索缓存、偏好设置、沙盒容器与 LaunchAgents...")
+                                Text("正在原生检索缓存、偏好设置、沙盒容器与 LaunchAgents...")
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(MoleTheme.textSecondary)
                             }
@@ -594,7 +516,7 @@ public struct UninstallView: View {
                 CelestialOrbView(systemImage: "shippingbox.and.arrow.backward")
                 Text("选择要卸载的应用")
                     .font(.system(size: 16, weight: .bold))
-                Text("Mole 会扫描 30 余个 macOS 系统目录，自动定位缓存、配置、容器和后台启动项残留。")
+                Text("Clean 会原生扫描 macOS 系统目录，自动定位缓存、配置、容器和后台启动项残留。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(MoleTheme.textSecondary)
             }
