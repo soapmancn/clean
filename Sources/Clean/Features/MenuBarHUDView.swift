@@ -181,7 +181,7 @@ public struct MenuBarHUDView: View {
                             .foregroundStyle(MoleTheme.textPrimary)
                         Spacer()
                         Text("\(topProc.name) · \(String(format: "%.1f%%", topProc.cpuPercent))")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 12.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(hudSecondary)
                             .lineLimit(1)
@@ -195,12 +195,12 @@ public struct MenuBarHUDView: View {
                     Spacer()
                     if snap.batteryPresent {
                         Text("\(Int(snap.batteryPercent.rounded()))% · \(ByteFormatter.formatUptime(snap.uptimeSeconds))")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 12.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(hudSecondary)
                     } else {
                         Text("\(ByteFormatter.formatUptime(snap.uptimeSeconds))")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 12.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(hudSecondary)
                     }
@@ -235,7 +235,7 @@ public struct MenuBarHUDView: View {
                     quitCompletely()
                 } label: {
                     Text("彻底退出")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(hudSecondary)
                         .padding(.vertical, 2)
                         .contentShape(Rectangle())
