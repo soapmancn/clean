@@ -186,6 +186,7 @@ public struct PrimaryGradientButton: View {
                     .opacity(isHovered && !isDisabled ? 0.88 : 1.0)
             )
             .shadow(color: Color.black.opacity(isDisabled ? 0 : 0.14), radius: 8, y: 3)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled || isLoading)
@@ -238,6 +239,7 @@ public struct SecondaryOutlineButton: View {
                             .strokeBorder(MoleTheme.borderStrong, lineWidth: 1)
                     )
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -447,6 +449,7 @@ public struct CollapsibleConsoleDrawer: View {
                         }
                     }
                     .foregroundStyle(MoleTheme.textSecondary)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -460,6 +463,7 @@ public struct CollapsibleConsoleDrawer: View {
                         Label("复制", systemImage: "doc.on.doc")
                             .font(.system(size: 11))
                             .foregroundStyle(MoleTheme.textSecondary)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -468,6 +472,7 @@ public struct CollapsibleConsoleDrawer: View {
                             Label("清空", systemImage: "trash")
                                 .font(.system(size: 11))
                                 .foregroundStyle(MoleTheme.textSecondary)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

@@ -216,21 +216,29 @@ public struct MenuBarHUDView: View {
             Divider().overlay(MoleTheme.border)
 
             HStack {
-                Button("打开") {
+                Button {
                     openMainWindow()
+                } label: {
+                    Text("打开")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(MoleTheme.textPrimary)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(MoleTheme.textPrimary)
 
                 Spacer()
 
-                Button("彻底退出") {
+                Button {
                     quitCompletely()
+                } label: {
+                    Text("彻底退出")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(MoleTheme.textSecondary)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12.5))
-                .foregroundStyle(MoleTheme.textSecondary)
             }
             .padding(.horizontal, 4)
         }
@@ -281,6 +289,7 @@ public struct MenuBarHUDView: View {
                     .fill(MoleTheme.surface)
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(MoleTheme.border, lineWidth: 0.75))
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

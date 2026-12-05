@@ -451,6 +451,8 @@ public struct CleanView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 

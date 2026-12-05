@@ -131,10 +131,12 @@ public struct MainWindowView: View {
                     .foregroundStyle(MoleTheme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(MoleTheme.subtleFill)
                     )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -161,10 +163,12 @@ public struct MainWindowView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(isSelected ? AnyShapeStyle(MoleTheme.accentGradient) : AnyShapeStyle(Color.clear))
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

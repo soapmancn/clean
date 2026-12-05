@@ -357,6 +357,7 @@ public struct UninstallView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(isSelected ? MoleTheme.violet.opacity(0.22) : Color.clear)
@@ -365,6 +366,7 @@ public struct UninstallView: View {
                             .strokeBorder(isSelected ? MoleTheme.violet.opacity(0.55) : Color.clear, lineWidth: 1)
                     )
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
