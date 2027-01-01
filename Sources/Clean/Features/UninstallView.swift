@@ -8,24 +8,40 @@ public final class UninstallViewModel: ObservableObject {
         case all = "全部"
         case app = "常规应用"
         case homebrew = "Brew"
+
+        public var label: String {
+            self == .homebrew ? rawValue : L10n.t(rawValue)
+        }
     }
 
     public enum SortOrder: String, CaseIterable {
         case size = "按体积"
         case name = "按名称"
+
+        public var label: String { L10n.t(rawValue) }
     }
 
-    @Published public var apps: [InstalledApp] = []
+    @Published public var apps: [InstalledApp] = [] {
+        didSet { recomputeFilteredApps() }
+    }
+    @Published public private(set) var filteredApps: [InstalledApp] = []
     @Published public var selectedApp: InstalledApp?
-    @Published public var searchText: String = ""
-    @Published public var sourceFilter: SourceFilter = .all
-    @Published public var sortOrder: SortOrder = .size
+    @Published public var searchText: String = "" {
+        didSet { recomputeFilteredApps() }
+    }
+    @Published public var sourceFilter: SourceFilter = .all {
+        didSet { recomputeFilteredApps() }
+    }
+    @Published public var sortOrder: SortOrder = .size {
+        didSet { recomputeFilteredApps() }
+    }
     @Published public var isLoadingApps: Bool = false
     @Published public var isScanningLeftovers: Bool = false
     @Published public var isUninstalling: Bool = false
     @Published public var includePersonalData: Bool = false
     @Published public var permanentDelete: Bool = false
     @Published public var preview: UninstallPreview?
+    @Published public var selectedLeftoverIDs: Set<String> = []
     @Published public var errorMessage: String?
     @Published public var consoleOutput: String = ""
     @Published public var isConsoleExpanded: Bool = false
@@ -38,32 +54,50 @@ public final class UninstallViewModel: ObservableObject {
 
     public init() {}
 
-    public var filteredApps: [InstalledApp] {
+    public var selectedLeftovers: [UninstallLeftoverItem] {
+        guard let preview else { return [] }
+        return preview.items.filter { selectedLeftoverIDs.contains($0.id) }
+    }
+
+    public var selectedTotalBytes: Int64 {
+        selectedLeftovers.reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    public func toggleLeftover(_ item: UninstallLeftoverItem) {
+        if selectedLeftoverIDs.contains(item.id) {
+            selectedLeftoverIDs.remove(item.id)
+        } else {
+            selectedLeftoverIDs.insert(item.id)
+        }
+    }
+
+    private func recomputeFilteredApps() {
         var list = apps
         switch sourceFilter {
         case .all: break
         case .app: list = list.filter { !$0.isHomebrew }
         case .homebrew: list = list.filter { $0.isHomebrew }
         }
-        if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            let q = searchText.lowercased()
+        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        if !query.isEmpty {
             list = list.filter {
-                $0.name.lowercased().contains(q) ||
-                $0.bundleId.lowercased().contains(q) ||
-                $0.uninstallName.lowercased().contains(q)
+                $0.name.lowercased().contains(query) ||
+                $0.bundleId.lowercased().contains(query) ||
+                $0.uninstallName.lowercased().contains(query)
             }
         }
         switch sortOrder {
         case .size:
-            return list.sorted {
+            list.sort {
                 if $0.sizeBytes != $1.sizeBytes {
                     return $0.sizeBytes > $1.sizeBytes
                 }
                 return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
         case .name:
-            return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
+        filteredApps = list
     }
 
     public func loadAppsIfNeeded() {
@@ -78,9 +112,9 @@ public final class UninstallViewModel: ObservableObject {
         errorMessage = nil
 
         loadTask = Task {
-            let quickList = await Task.detached(priority: .userInitiated) {
+            let quickList = await NativeFileSystemHelpers.runCancellableDetached(priority: .userInitiated) {
                 NativeUninstallerEngine.shared.quickScanInstalledApps()
-            }.value
+            }
             guard !Task.isCancelled else { return }
 
             apps = quickList
@@ -115,6 +149,7 @@ public final class UninstallViewModel: ObservableObject {
         if !force, let cached = previewCache[cacheKey] {
             inspectTask?.cancel()
             preview = cached
+            selectedLeftoverIDs = Set(cached.items.filter { $0.kind != .review }.map(\.id))
             isScanningLeftovers = false
             return
         }
@@ -122,6 +157,7 @@ public final class UninstallViewModel: ObservableObject {
         inspectTask?.cancel()
         isScanningLeftovers = true
         preview = nil
+        selectedLeftoverIDs = []
 
         let withData = includePersonalData
         inspectTask = Task {
@@ -133,6 +169,7 @@ public final class UninstallViewModel: ObservableObject {
             previewCache[cacheKey] = scanned
             if selectedApp?.path == app.path {
                 preview = scanned
+                selectedLeftoverIDs = Set(scanned.items.filter { $0.kind != .review }.map(\.id))
                 isScanningLeftovers = false
             }
         }
@@ -140,37 +177,54 @@ public final class UninstallViewModel: ObservableObject {
 
     public func performUninstall(appState: AppState) {
         guard let app = selectedApp else { return }
+        let itemsToRemove = preview != nil
+            ? selectedLeftovers
+            : [UninstallLeftoverItem(path: app.path, sizeDisplay: app.size, sizeBytes: app.sizeBytes, kind: .appBundle)]
+        guard !itemsToRemove.isEmpty else { return }
+
         uninstallTask?.cancel()
         isUninstalling = true
         consoleOutput = ""
 
-        let items = preview?.items ?? [
-            UninstallLeftoverItem(path: app.path, sizeDisplay: app.size, sizeBytes: app.sizeBytes, kind: .appBundle)
-        ]
         let permanent = permanentDelete
+        let batcher = LogBatcher { [weak self] chunk, _ in
+            self?.consoleOutput += chunk
+        }
 
         uninstallTask = Task {
             let result = await NativeUninstallerEngine.shared.uninstall(
                 app: app,
-                items: items,
+                items: itemsToRemove,
                 permanent: permanent
-            ) { [weak self] chunk in
-                Task { @MainActor in
-                    self?.consoleOutput += chunk
-                }
+            ) { chunk in
+                batcher.append(chunk)
             }
+            batcher.flush()
             guard !Task.isCancelled else { return }
 
             isUninstalling = false
-            if result.failedItems.isEmpty {
-                appState.showToast("已卸载 \(app.name)，释放约 \(ByteFormatter.format(result.freedBytes))")
+            let count = result.trashedCount + result.removedCount
+            if count > 0 {
+                appState.recordHistory(
+                    kind: .uninstall,
+                    title: app.name,
+                    freedBytes: result.freedBytes,
+                    itemCount: count
+                )
+            }
+
+            if result.wasCancelled {
+                appState.showToast(L10n.f("已取消卸载 %@", app.name))
+            } else if result.failedItems.isEmpty {
+                appState.showToast(L10n.f("已卸载 %@，释放约 %@", app.name, ByteFormatter.format(result.freedBytes)))
                 previewCache = previewCache.filter { !$0.key.hasPrefix(app.path + "::") }
                 selectedApp = nil
                 preview = nil
+                selectedLeftoverIDs = []
                 loadApps()
             } else {
                 isConsoleExpanded = true
-                appState.showToast("部分项目未能删除（\(result.failedItems.count) 项），请查看日志", isError: true)
+                appState.showToast(L10n.f("部分项目未能删除（%@ 项），请查看日志", "\(result.failedItems.count)"), isError: true)
                 loadApps()
             }
         }
@@ -196,16 +250,16 @@ public struct UninstallView: View {
             HStack(spacing: 0) {
                 appListPane
                     .frame(width: 310)
-                    .background(MoleTheme.sidebar.opacity(0.55))
+                    .background(CleanTheme.sidebar.opacity(0.55))
 
-                Rectangle().fill(MoleTheme.separator).frame(width: 1)
+                Rectangle().fill(CleanTheme.separator).frame(width: 1)
 
                 inspectorPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             CollapsibleConsoleDrawer(
-                title: "卸载日志",
+                title: L10n.t("卸载日志"),
                 output: viewModel.consoleOutput,
                 isExpanded: $viewModel.isConsoleExpanded,
                 onClear: { viewModel.consoleOutput = "" }
@@ -217,47 +271,51 @@ public struct UninstallView: View {
             viewModel.loadAppsIfNeeded()
         }
         .confirmationDialog(
-            "确认卸载「\(viewModel.selectedApp?.name ?? "应用")」？",
+            L10n.f("确认卸载「%@」？", viewModel.selectedApp?.name ?? L10n.t("应用本体")),
             isPresented: $viewModel.showConfirmDialog,
             titleVisibility: .visible
         ) {
-            Button(viewModel.permanentDelete ? "彻底删除（不经过废纸篓）" : "将应用与残留移至废纸篓", role: .destructive) {
+            Button(viewModel.permanentDelete ? L10n.t("彻底删除（不经过废纸篓）") : L10n.t("将应用与残留移至废纸篓"), role: .destructive) {
                 viewModel.performUninstall(appState: appState)
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.t("取消"), role: .cancel) {}
         } message: {
             Text(viewModel.permanentDelete
-                 ? "此操作将跳过废纸篓并直接永久删除应用本体与残留文件。"
-                 : "应用本体及相关缓存残留将被移至 macOS 废纸篓，随时可恢复。")
+                 ? L10n.t("此操作将跳过废纸篓并直接永久删除应用本体与残留文件。")
+                 : L10n.t("应用本体及相关缓存残留将被移至 macOS 废纸篓，随时可恢复。"))
         }
     }
 
     private var appListPane: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("已安装应用")
+                Text(L10n.t("已安装应用"))
                     .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(MoleTheme.textPrimary)
+                    .foregroundStyle(CleanTheme.textPrimary)
                 Spacer()
                 Text("\(viewModel.filteredApps.count)")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(MoleTheme.textMuted)
+                    .foregroundStyle(CleanTheme.textMuted)
                 Button {
+                    NativeUninstallerEngine.shared.invalidateSizeCache()
                     viewModel.loadApps()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(MoleTheme.textSecondary)
+                        .foregroundStyle(CleanTheme.textSecondary)
+                        .padding(4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("刷新应用列表"))
             }
             .padding(.horizontal, 14)
             .padding(.top, 18)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(MoleTheme.textMuted)
-                TextField("搜索应用名称或 Bundle ID...", text: $viewModel.searchText)
+                    .foregroundStyle(CleanTheme.textMuted)
+                TextField(L10n.t("搜索应用名称或 Bundle ID..."), text: $viewModel.searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
             }
@@ -265,8 +323,8 @@ public struct UninstallView: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(MoleTheme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(MoleTheme.border, lineWidth: 1))
+                    .fill(CleanTheme.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CleanTheme.border, lineWidth: 1))
             )
             .padding(.horizontal, 14)
 
@@ -275,35 +333,36 @@ public struct UninstallView: View {
                     Button {
                         viewModel.sourceFilter = filter
                     } label: {
-                        Text(filter.rawValue)
+                        Text(filter.label)
                             .font(.system(size: 11, weight: .semibold))
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .foregroundStyle(viewModel.sourceFilter == filter ? MoleTheme.accentForeground : MoleTheme.textSecondary)
+                            .foregroundStyle(viewModel.sourceFilter == filter ? CleanTheme.accentForeground : CleanTheme.textSecondary)
                             .background(
-                                Capsule().fill(viewModel.sourceFilter == filter ? MoleTheme.accent : MoleTheme.surface)
+                                Capsule().fill(viewModel.sourceFilter == filter ? CleanTheme.accent : CleanTheme.surface)
                             )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
                 Spacer()
                 Picker("", selection: $viewModel.sortOrder) {
                     ForEach(UninstallViewModel.SortOrder.allCases, id: \.rawValue) { order in
-                        Text(order.rawValue).tag(order)
+                        Text(order.label).tag(order)
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 82)
+                .frame(width: 92)
             }
             .padding(.horizontal, 14)
 
-            Divider().overlay(MoleTheme.border)
+            Divider().overlay(CleanTheme.border)
 
             if viewModel.isLoadingApps {
                 Spacer()
-                ProgressView("正在扫描已安装应用...")
+                ProgressView(L10n.t("正在扫描已安装应用..."))
                     .controlSize(.regular)
                 Spacer()
             } else {
@@ -333,37 +392,37 @@ public struct UninstallView: View {
                     HStack(spacing: 5) {
                         Text(app.name)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(MoleTheme.textPrimary)
+                            .foregroundStyle(CleanTheme.textPrimary)
                             .lineLimit(1)
                         if app.isHomebrew {
                             Text("Brew")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .foregroundStyle(MoleTheme.cyan)
-                                .background(Capsule().fill(MoleTheme.cyan.opacity(0.16)))
+                                .foregroundStyle(CleanTheme.cyan)
+                                .background(Capsule().fill(CleanTheme.cyan.opacity(0.16)))
                         }
                     }
                     Text(app.bundleId == "unknown" ? app.path : app.bundleId)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(MoleTheme.textMuted)
+                        .foregroundStyle(CleanTheme.textMuted)
                         .lineLimit(1)
                 }
                 Spacer()
                 Text(app.size)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? MoleTheme.violet.opacity(0.22) : Color.clear)
+                    .fill(isSelected ? CleanTheme.violet.opacity(0.22) : Color.clear)
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(isSelected ? MoleTheme.violet.opacity(0.55) : Color.clear, lineWidth: 1)
+                            .strokeBorder(isSelected ? CleanTheme.violet.opacity(0.55) : Color.clear, lineWidth: 1)
                     )
             )
             .contentShape(Rectangle())
@@ -386,27 +445,30 @@ public struct UninstallView: View {
                                 HStack(spacing: 8) {
                                     Text(app.name)
                                         .font(.system(size: 19, weight: .bold, design: .rounded))
-                                        .foregroundStyle(MoleTheme.textPrimary)
-                                    StatusPill(app.isHomebrew ? "Homebrew" : "本地应用", color: app.isHomebrew ? MoleTheme.cyan : MoleTheme.violet)
+                                        .foregroundStyle(CleanTheme.textPrimary)
+                                    StatusPill(app.isHomebrew ? "Homebrew" : L10n.t("本地应用"), color: app.isHomebrew ? CleanTheme.cyan : CleanTheme.violet)
                                 }
                                 Text(app.bundleId)
                                     .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(MoleTheme.textSecondary)
+                                    .foregroundStyle(CleanTheme.textSecondary)
                                 Text(app.path)
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(MoleTheme.textMuted)
+                                    .foregroundStyle(CleanTheme.textMuted)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 6) {
-                                Text(viewModel.preview?.totalSizeDisplay ?? app.size)
+                                let displayTotal = viewModel.preview != nil
+                                    ? (viewModel.selectedTotalBytes > 0 ? ByteFormatter.format(viewModel.selectedTotalBytes) : "--")
+                                    : app.size
+                                Text(displayTotal)
                                     .font(.system(size: 20, weight: .bold, design: .rounded))
-                                    .foregroundStyle(MoleTheme.emerald)
-                                Button("在访达中显示") {
+                                    .foregroundStyle(CleanTheme.emerald)
+                                Button(L10n.t("在访达中显示")) {
                                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(MoleTheme.violet)
+                                .foregroundStyle(CleanTheme.violet)
                             }
                         }
                     }
@@ -414,16 +476,16 @@ public struct UninstallView: View {
                     GlassCard(padding: 14) {
                         VStack(spacing: 12) {
                             HStack(spacing: 20) {
-                                Toggle("包含个人数据", isOn: $viewModel.includePersonalData)
+                                Toggle(L10n.t("包含个人数据"), isOn: $viewModel.includePersonalData)
                                     .toggleStyle(.switch)
-                                    .help("同时检索偏好设置、Application Support 与沙盒容器数据")
+                                    .help(L10n.t("同时检索偏好设置、Application Support 与沙盒容器数据"))
                                     .onChange(of: viewModel.includePersonalData) { _, _ in
                                         viewModel.inspectApp(app, force: true)
                                     }
 
-                                Toggle("彻底删除", isOn: $viewModel.permanentDelete)
+                                Toggle(L10n.t("彻底删除"), isOn: $viewModel.permanentDelete)
                                     .toggleStyle(.switch)
-                                    .help("跳过废纸篓直接从磁盘移除")
+                                    .help(L10n.t("跳过废纸篓直接从磁盘移除"))
 
                                 Spacer()
                             }
@@ -432,15 +494,16 @@ public struct UninstallView: View {
                             HStack(spacing: 10) {
                                 Spacer()
                                 if viewModel.isUninstalling {
-                                    SecondaryOutlineButton("取消", systemImage: "xmark") {
+                                    SecondaryOutlineButton(L10n.t("取消"), systemImage: "xmark") {
                                         viewModel.cancelUninstall()
                                     }
                                 }
 
                                 PrimaryGradientButton(
-                                    viewModel.isUninstalling ? "卸载中..." : "卸载应用",
+                                    viewModel.isUninstalling ? L10n.t("卸载中...") : L10n.t("卸载应用"),
                                     systemImage: "trash",
-                                    isLoading: viewModel.isUninstalling
+                                    isLoading: viewModel.isUninstalling,
+                                    isDisabled: viewModel.preview != nil && viewModel.selectedLeftoverIDs.isEmpty
                                 ) {
                                     viewModel.showConfirmDialog = true
                                 }
@@ -451,19 +514,19 @@ public struct UninstallView: View {
                     GlassCard(padding: 16) {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("已检测到的应用本体与关联残留")
+                                Text(L10n.t("已检测到的应用本体与关联残留"))
                                     .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(MoleTheme.textPrimary)
+                                    .foregroundStyle(CleanTheme.textPrimary)
                                 Spacer()
                                 if viewModel.isScanningLeftovers {
                                     ProgressView().controlSize(.small)
                                 } else {
-                                    Button("重新扫描") {
+                                    Button(L10n.t("重新扫描")) {
                                         viewModel.inspectApp(app, force: true)
                                     }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(MoleTheme.violet)
+                                    .foregroundStyle(CleanTheme.violet)
                                 }
                             }
 
@@ -471,42 +534,54 @@ public struct UninstallView: View {
                                 ForEach(preview.warnings, id: \.self) { warning in
                                     HStack(spacing: 8) {
                                         Image(systemName: "exclamationmark.triangle.fill")
-                                            .foregroundStyle(MoleTheme.amber)
+                                            .foregroundStyle(CleanTheme.amber)
                                         Text(warning)
                                             .font(.system(size: 12))
-                                            .foregroundStyle(MoleTheme.amber)
+                                            .foregroundStyle(CleanTheme.amber)
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(MoleTheme.amber.opacity(0.12)))
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(CleanTheme.amber.opacity(0.12)))
                                 }
 
                                 if preview.items.isEmpty && !viewModel.isScanningLeftovers {
-                                    Text("未检测到额外关联残留。")
+                                    Text(L10n.t("未检测到额外关联残留。"))
                                         .font(.system(size: 12.5))
-                                        .foregroundStyle(MoleTheme.textSecondary)
+                                        .foregroundStyle(CleanTheme.textSecondary)
                                 } else {
                                     ForEach(preview.items) { item in
+                                        let isChecked = viewModel.selectedLeftoverIDs.contains(item.id)
                                         HStack(spacing: 10) {
-                                            StatusPill(item.kind.rawValue, color: leftoverColor(item.kind))
+                                            Button {
+                                                viewModel.toggleLeftover(item)
+                                            } label: {
+                                                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                                    .font(.system(size: 14))
+                                                    .foregroundStyle(isChecked ? CleanTheme.textPrimary : CleanTheme.textMuted)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel(L10n.t("勾选或取消勾选此项"))
+
+                                            StatusPill(item.kind.label, color: leftoverColor(item.kind))
                                             Text(item.path)
                                                 .font(.system(size: 11.5, design: .monospaced))
-                                                .foregroundStyle(MoleTheme.textPrimary)
+                                                .foregroundStyle(CleanTheme.textPrimary)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
                                             Spacer()
                                             Text(item.sizeDisplay)
                                                 .font(.system(size: 11.5, weight: .semibold))
                                                 .monospacedDigit()
-                                                .foregroundStyle(MoleTheme.textSecondary)
+                                                .foregroundStyle(CleanTheme.textSecondary)
                                         }
                                         .padding(.vertical, 4)
                                     }
                                 }
                             } else if viewModel.isScanningLeftovers {
-                                Text("正在原生检索缓存、偏好设置、沙盒容器与 LaunchAgents...")
+                                Text(L10n.t("正在原生检索缓存、偏好设置、沙盒容器与 LaunchAgents..."))
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(MoleTheme.textSecondary)
+                                    .foregroundStyle(CleanTheme.textSecondary)
                             }
                         }
                     }
@@ -516,11 +591,11 @@ public struct UninstallView: View {
         } else {
             VStack(spacing: 12) {
                 CelestialOrbView(systemImage: "shippingbox.and.arrow.backward")
-                Text("选择要卸载的应用")
+                Text(L10n.t("选择要卸载的应用"))
                     .font(.system(size: 16, weight: .bold))
-                Text("Clean 会原生扫描 macOS 系统目录，自动定位缓存、配置、容器和后台启动项残留。")
+                Text(L10n.t("Clean 会原生扫描 macOS 系统目录，自动定位缓存、配置、容器和后台启动项残留。"))
                     .font(.system(size: 12.5))
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -528,11 +603,11 @@ public struct UninstallView: View {
 
     private func leftoverColor(_ kind: UninstallLeftoverItem.Kind) -> Color {
         switch kind {
-        case .appBundle: return MoleTheme.violet
-        case .leftover: return MoleTheme.emerald
-        case .system: return MoleTheme.cyan
-        case .review: return MoleTheme.amber
-        case .personalData: return MoleTheme.coral
+        case .appBundle: return CleanTheme.violet
+        case .leftover: return CleanTheme.emerald
+        case .system: return CleanTheme.cyan
+        case .review: return CleanTheme.amber
+        case .personalData: return CleanTheme.coral
         }
     }
 }

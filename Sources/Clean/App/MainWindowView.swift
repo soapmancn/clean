@@ -15,18 +15,18 @@ public struct MainWindowView: View {
             HStack(spacing: 0) {
                 ZStack {
                     VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
-                    MoleTheme.sidebar
+                    CleanTheme.sidebar
                 }
                 .frame(width: 220)
                 .overlay(alignment: .trailing) {
                     Rectangle()
-                        .fill(MoleTheme.separator)
+                        .fill(CleanTheme.separator)
                         .frame(width: 1)
                 }
 
                 ZStack {
                     VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
-                    MoleTheme.canvas
+                    CleanTheme.canvas
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -66,7 +66,7 @@ public struct MainWindowView: View {
                         .fill(Color.white)
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(MoleTheme.borderStrong, lineWidth: 1)
+                                .strokeBorder(CleanTheme.borderStrong, lineWidth: 1)
                         )
                         .frame(width: 34, height: 34)
                     Image(systemName: "sparkles")
@@ -76,14 +76,14 @@ public struct MainWindowView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Clean")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(MoleTheme.textPrimary)
+                        .foregroundStyle(CleanTheme.textPrimary)
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(MoleTheme.emerald)
+                            .fill(CleanTheme.emerald)
                             .frame(width: 6, height: 6)
-                        Text("macOS 原生引擎")
+                        Text(L10n.t("macOS 原生引擎"))
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(CleanTheme.textSecondary)
                     }
                 }
                 Spacer()
@@ -96,10 +96,10 @@ public struct MainWindowView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(SidebarSection.allCases, id: \.rawValue) { section in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(section.rawValue)
+                            Text(section.title)
                                 .font(.system(size: 10.5, weight: .bold))
                                 .tracking(0.8)
-                                .foregroundStyle(MoleTheme.textMuted)
+                                .foregroundStyle(CleanTheme.textMuted)
                                 .padding(.horizontal, 12)
                                 .padding(.bottom, 2)
 
@@ -124,21 +124,22 @@ public struct MainWindowView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 12.5))
-                        Text("设置与白名单")
+                        Text(L10n.t("设置与白名单"))
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
                     }
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(MoleTheme.subtleFill)
+                            .fill(CleanTheme.subtleFill)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("设置与白名单"))
             }
             .padding(12)
         }
@@ -152,12 +153,12 @@ public struct MainWindowView: View {
             HStack(spacing: 10) {
                 Image(systemName: tab.systemImage)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? MoleTheme.accentForeground : MoleTheme.textSecondary)
+                    .foregroundStyle(isSelected ? CleanTheme.accentForeground : CleanTheme.textSecondary)
                     .frame(width: 20)
 
                 Text(tab.title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? MoleTheme.accentForeground : MoleTheme.textSecondary)
+                    .foregroundStyle(isSelected ? CleanTheme.accentForeground : CleanTheme.textSecondary)
 
                 Spacer()
             }
@@ -166,11 +167,12 @@ public struct MainWindowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? AnyShapeStyle(MoleTheme.accentGradient) : AnyShapeStyle(Color.clear))
+                    .fill(isSelected ? AnyShapeStyle(CleanTheme.accentGradient) : AnyShapeStyle(Color.clear))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
     }
 
     // MARK: - Detail Content
@@ -190,19 +192,19 @@ public struct MainWindowView: View {
     private func toastBanner(message: String, isError: Bool) -> some View {
         HStack(spacing: 9) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? MoleTheme.coral : MoleTheme.emerald)
+                .foregroundStyle(isError ? CleanTheme.coral : CleanTheme.emerald)
             Text(message)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(MoleTheme.textPrimary)
+                .foregroundStyle(CleanTheme.textPrimary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(MoleTheme.surfaceElevated)
+                .fill(CleanTheme.surfaceElevated)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder((isError ? MoleTheme.coral : MoleTheme.emerald).opacity(0.45), lineWidth: 1)
+                        .strokeBorder((isError ? CleanTheme.coral : CleanTheme.emerald).opacity(0.45), lineWidth: 1)
                 )
         )
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
@@ -217,20 +219,20 @@ private struct SidebarDiskStatusView: View {
         let disk = monitor.snapshot
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("系统磁盘")
+                Text(L10n.t("系统磁盘"))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
                 Spacer()
-                Text("可用 \(ByteFormatter.format(disk.diskFreeBytes))")
+                Text(L10n.f("可用 %@", ByteFormatter.format(disk.diskFreeBytes)))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(MoleTheme.textMuted)
+                    .foregroundStyle(CleanTheme.textMuted)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(MoleTheme.trackBackground)
+                    Capsule().fill(CleanTheme.trackBackground)
                     Capsule()
-                        .fill(disk.diskUsedPercent > 88 ? MoleTheme.coral : MoleTheme.violet)
+                        .fill(disk.diskUsedPercent > 88 ? CleanTheme.coral : CleanTheme.violet)
                         .frame(width: geo.size.width * min(1, max(0.04, disk.diskUsedPercent / 100.0)))
                 }
             }
@@ -239,10 +241,10 @@ private struct SidebarDiskStatusView: View {
         .padding(11)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(MoleTheme.surface)
+                .fill(CleanTheme.surface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(MoleTheme.border, lineWidth: 1)
+                        .strokeBorder(CleanTheme.border, lineWidth: 1)
                 )
         )
     }

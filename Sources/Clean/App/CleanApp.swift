@@ -111,7 +111,7 @@ public struct CleanApp: App {
         .defaultSize(width: 1120, height: 740)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("设置与白名单...") {
+                Button(L10n.t("设置与白名单...")) {
                     appState.showSettingsSheet = true
                 }
                 .keyboardShortcut(",", modifiers: .command)

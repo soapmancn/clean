@@ -4,9 +4,13 @@ import Foundation
 public final class NativeUninstallerEngine: @unchecked Sendable {
     public static let shared = NativeUninstallerEngine()
 
+    private let sizeCacheLock = NSLock()
+    private var sizeCache: [String: (mtime: Date, bytes: Int64)] = [:]
+
     public init() {}
 
     /// Fast metadata scan (without directory traversal) so the app list renders immediately.
+    /// Excludes Apple system apps (`com.apple.*` and `/System/` symlinks like Safari) and Clean itself.
     public func quickScanInstalledApps(searchDirectories: [URL]? = nil) -> [InstalledApp] {
         let fm = FileManager.default
         let defaultDirs = [
@@ -15,12 +19,18 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
         ]
         let dirs = searchDirectories ?? defaultDirs
         let homebrewApps = scanHomebrewCaskAppNames()
+        let selfBundlePath = Bundle.main.bundleURL.standardizedFileURL.path
 
         var results: [InstalledApp] = []
         var seen = Set<String>()
 
         func inspectBundle(at url: URL) {
             let standardized = url.standardizedFileURL.path
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+            // Never list system-protected bundles (e.g. /Applications/Safari.app -> /System/Cryptexes/...)
+            if resolved.hasPrefix("/System/") || standardized == selfBundlePath {
+                return
+            }
             guard seen.insert(standardized).inserted else { return }
 
             let plistURL = url.appendingPathComponent("Contents/Info.plist")
@@ -28,6 +38,11 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
             if let data = try? Data(contentsOf: plistURL),
                let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
                 plist = obj
+            }
+
+            let bundleId = (plist?["CFBundleIdentifier"] as? String) ?? "unknown"
+            if bundleId.lowercased().hasPrefix("com.apple.") {
+                return
             }
 
             let fileStem = url.deletingPathExtension().lastPathComponent
@@ -39,7 +54,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 .compactMap { $0 }
                 .first { !$0.isEmpty } ?? fileStem
 
-            let bundleId = (plist?["CFBundleIdentifier"] as? String) ?? "unknown"
             let isBrew = homebrewApps.contains(url.lastPathComponent.lowercased()) ||
                 homebrewApps.contains(fileStem.lowercased())
 
@@ -80,50 +94,92 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
         return results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// Computes exact disk usage for each installed app bundle in parallel.
+    /// Computes exact disk usage for each installed app bundle in parallel, reusing cached values when mtime matches.
     public func populateSizes(for apps: [InstalledApp]) async -> [InstalledApp] {
         guard !apps.isEmpty else { return [] }
-        return await withTaskGroup(of: (Int, InstalledApp).self) { group in
-            let maxConcurrent = 8
-            var nextIndex = 0
+        return await NativeFileSystemHelpers.runCancellableDetached(priority: .userInitiated) { [self] in
+            await withTaskGroup(of: (Int, InstalledApp).self) { group in
+                let maxConcurrent = 8
+                var nextIndex = 0
 
-            func enqueueNext() {
-                guard nextIndex < apps.count else { return }
-                let index = nextIndex
-                let app = apps[index]
-                nextIndex += 1
-                group.addTask {
-                    if Task.isCancelled {
-                        return (index, app)
+                func enqueueNext() {
+                    guard nextIndex < apps.count else { return }
+                    let index = nextIndex
+                    let app = apps[index]
+                    nextIndex += 1
+                    group.addTask { [self] in
+                        if Task.isCancelled {
+                            return (index, app)
+                        }
+                        let appURL = URL(fileURLWithPath: app.path)
+                        let mtime = (try? appURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                        if let cached = cachedSize(for: app.path, mtime: mtime) {
+                            let formatted = cached > 0 ? ByteFormatter.format(cached) : app.size
+                            return (index, InstalledApp(
+                                name: app.name,
+                                bundleId: app.bundleId,
+                                source: app.source,
+                                uninstallName: app.uninstallName,
+                                path: app.path,
+                                size: formatted,
+                                sizeBytesValue: cached
+                            ))
+                        }
+
+                        let metrics = NativeFileSystemHelpers.directorySizeAndCount(at: appURL)
+                        if !Task.isCancelled {
+                            storeCachedSize(metrics.bytes, for: app.path, mtime: mtime)
+                        }
+                        let formatted = metrics.bytes > 0 ? ByteFormatter.format(metrics.bytes) : app.size
+                        return (index, InstalledApp(
+                            name: app.name,
+                            bundleId: app.bundleId,
+                            source: app.source,
+                            uninstallName: app.uninstallName,
+                            path: app.path,
+                            size: formatted,
+                            sizeBytesValue: metrics.bytes
+                        ))
                     }
-                    let metrics = NativeFileSystemHelpers.directorySizeAndCount(at: URL(fileURLWithPath: app.path))
-                    let formatted = metrics.bytes > 0 ? ByteFormatter.format(metrics.bytes) : app.size
-                    let updated = InstalledApp(
-                        name: app.name,
-                        bundleId: app.bundleId,
-                        source: app.source,
-                        uninstallName: app.uninstallName,
-                        path: app.path,
-                        size: formatted,
-                        sizeBytesValue: metrics.bytes
-                    )
-                    return (index, updated)
                 }
-            }
 
-            for _ in 0..<min(maxConcurrent, apps.count) {
-                enqueueNext()
-            }
-
-            var buffer = apps
-            while let (idx, updatedApp) = await group.next() {
-                buffer[idx] = updatedApp
-                if !Task.isCancelled {
+                for _ in 0..<min(maxConcurrent, apps.count) {
                     enqueueNext()
                 }
+
+                var buffer = apps
+                while let (idx, updatedApp) = await group.next() {
+                    buffer[idx] = updatedApp
+                    if !Task.isCancelled {
+                        enqueueNext()
+                    }
+                }
+                return buffer
             }
-            return buffer
         }
+    }
+
+    public func invalidateSizeCache(for path: String? = nil) {
+        sizeCacheLock.lock()
+        defer { sizeCacheLock.unlock() }
+        if let path {
+            sizeCache.removeValue(forKey: path)
+        } else {
+            sizeCache.removeAll()
+        }
+    }
+
+    private func cachedSize(for path: String, mtime: Date) -> Int64? {
+        sizeCacheLock.lock()
+        defer { sizeCacheLock.unlock() }
+        guard let entry = sizeCache[path], entry.mtime == mtime else { return nil }
+        return entry.bytes
+    }
+
+    private func storeCachedSize(_ bytes: Int64, for path: String, mtime: Date) {
+        sizeCacheLock.lock()
+        defer { sizeCacheLock.unlock() }
+        sizeCache[path] = (mtime: mtime, bytes: bytes)
     }
 
     /// Native macOS leftover scanner covering caches, preferences, containers, receipts, and launch agents.
@@ -134,7 +190,7 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
         systemLibraryDirectory: URL = URL(fileURLWithPath: "/Library"),
         receiptsDirectory: URL = URL(fileURLWithPath: "/private/var/db/receipts")
     ) async -> UninstallPreview {
-        await Task.detached(priority: .userInitiated) {
+        await NativeFileSystemHelpers.runCancellableDetached(priority: .userInitiated) {
             let fm = FileManager.default
             let homePath = homeDirectory.standardizedFileURL.path
             let bundleId = app.bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -161,7 +217,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                         lowerEntry.contains(lowerId) {
                         return true
                     }
-                    // Group container patterns like TEAMID.com.vendor.app
                     if lowerEntry.hasSuffix(".\(lowerId)") {
                         return true
                     }
@@ -198,10 +253,8 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 candidatePaths.append((url: url, kind: kind))
             }
 
-            // 1. App bundle itself
             appendCandidate(url: URL(fileURLWithPath: app.path), kind: .appBundle)
 
-            // 2. Standard leftover directories (always scanned)
             let userLeftoverDirs: [(rel: String, strictBundleOnly: Bool)] = [
                 ("Library/Caches", false),
                 ("Library/Logs", false),
@@ -225,7 +278,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            // 3. Personal data / preferences / containers (when includePersonalData is ON)
             if includePersonalData {
                 let personalDirs: [(rel: String, strictBundleOnly: Bool)] = [
                     ("Library/Preferences", true),
@@ -246,7 +298,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            // 4. System-wide files (/Library)
             let systemDirs: [(rel: String, strictBundleOnly: Bool)] = [
                 ("Application Support", false),
                 ("Caches", false),
@@ -266,7 +317,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            // 5. System installer receipts (mark as .review so user can inspect without auto-deleting critical receipts)
             if hasValidBundleId,
                let receipts = try? fm.contentsOfDirectory(at: receiptsDirectory, includingPropertiesForKeys: nil, options: []) {
                 let lowerId = bundleId.lowercased()
@@ -278,7 +328,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            // Compute sizes concurrently
             var sizedItems: [UninstallLeftoverItem] = Array(
                 repeating: UninstallLeftoverItem(path: "", sizeDisplay: "--", sizeBytes: 0, kind: .leftover),
                 count: candidatePaths.count
@@ -303,7 +352,6 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            // Keep appBundle first, then sorted by size descending
             let orderedItems = sizedItems.filter { !$0.path.isEmpty }.sorted { lhs, rhs in
                 if lhs.kind == .appBundle && rhs.kind != .appBundle { return true }
                 if rhs.kind == .appBundle && lhs.kind != .appBundle { return false }
@@ -314,17 +362,17 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
 
             var warnings: [String] = []
             if hasValidBundleId && !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty {
-                warnings.append("应用正在运行，执行卸载时将先自动结束该应用进程。")
+                warnings.append(L10n.t("应用正在运行，执行卸载时将先自动结束该应用进程。"))
             }
             if orderedItems.contains(where: { $0.kind == .system }) {
-                warnings.append("检测到系统级支持文件或守护进程，删除时可能会弹出 macOS 管理员授权窗口。")
+                warnings.append(L10n.t("检测到系统级支持文件或守护进程，删除时可能会弹出 macOS 管理员授权窗口。"))
             }
 
             let reclaimableBytes = orderedItems
                 .filter { $0.kind != .review }
                 .reduce(0) { $0 + $1.sizeBytes }
             let totalDisplay = reclaimableBytes > 0 ? ByteFormatter.format(reclaimableBytes) : "--"
-            let rawLines = orderedItems.map { "[\($0.kind.rawValue)] \($0.path) · \($0.sizeDisplay)" }
+            let rawLines = orderedItems.map { "[\($0.kind.label)] \($0.path) · \($0.sizeDisplay)" }
 
             return UninstallPreview(
                 appName: app.name,
@@ -334,10 +382,10 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 totalBytes: reclaimableBytes,
                 rawOutput: rawLines.joined(separator: "\n")
             )
-        }.value
+        }
     }
 
-    /// Executes native macOS uninstall: terminates running app, deletes/trashes items, and escalates root-owned items once if needed.
+    /// Executes native macOS uninstall for the selected items, escalating root-owned paths once via MainActor NSAppleScript.
     public func uninstall(
         app: InstalledApp,
         items: [UninstallLeftoverItem],
@@ -345,7 +393,7 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         onLog: (@Sendable (String) -> Void)? = nil
     ) async -> UninstallExecutionResult {
-        await Task.detached(priority: .userInitiated) {
+        await NativeFileSystemHelpers.runCancellableDetached(priority: .userInitiated) { [self] in
             let fm = FileManager.default
             let homePath = homeDirectory.standardizedFileURL.path
             var logLines: [String] = []
@@ -355,8 +403,8 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 onLog?(line + "\n")
             }
 
-            // Terminate running instances before deleting bundle
-            if !app.bundleId.isEmpty && app.bundleId != "unknown" {
+            if !app.bundleId.isEmpty && app.bundleId != "unknown" &&
+                items.contains(where: { $0.kind == .appBundle }) {
                 let running = await MainActor.run {
                     NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleId)
                 }
@@ -390,25 +438,11 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
             var failedItems: [(path: String, reason: String)] = []
             var adminCandidates: [UninstallLeftoverItem] = []
 
-            var targetItems = items
-            if !targetItems.contains(where: { $0.path == app.path }) {
-                targetItems.insert(
-                    UninstallLeftoverItem(path: app.path, sizeDisplay: app.size, sizeBytes: app.sizeBytes, kind: .appBundle),
-                    at: 0
-                )
-            }
-
             var seen = Set<String>()
-            for item in targetItems {
+            for item in items {
                 if Task.isCancelled { break }
                 let normalized = URL(fileURLWithPath: item.path).standardizedFileURL.path
                 guard seen.insert(normalized).inserted else { continue }
-
-                if item.kind == .review {
-                    skippedCount += 1
-                    emit("[需核对跳过] \(normalized)")
-                    continue
-                }
 
                 guard NativeFileSystemHelpers.isSafeToDelete(path: normalized, homePath: homePath) else {
                     skippedCount += 1
@@ -445,7 +479,7 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
             if !adminCandidates.isEmpty && !Task.isCancelled {
                 usedAdmin = true
                 emit("[权限] 正在请求 macOS 管理员授权以清理 \(adminCandidates.count) 个受保护系统/应用路径...")
-                let adminResult = NativeFileSystemHelpers.elevatedRemove(
+                let adminResult = await NativeFileSystemHelpers.elevatedRemove(
                     paths: adminCandidates.map(\.path),
                     homePath: homePath
                 )
@@ -466,7 +500,13 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 }
             }
 
-            emit("卸载完成：废纸篓 \(trashedCount) 项，直接删除 \(removedCount) 项，跳过 \(skippedCount) 项，失败 \(failedItems.count) 项，释放约 \(ByteFormatter.format(freedBytes))")
+            invalidateSizeCache(for: app.path)
+
+            let cancelled = Task.isCancelled
+            emit(L10n.f(
+                "卸载完成：废纸篓 %@ 项，直接删除 %@ 项，跳过 %@ 项，失败 %@ 项，释放约 %@",
+                "\(trashedCount)", "\(removedCount)", "\(skippedCount)", "\(failedItems.count)", ByteFormatter.format(freedBytes)
+            ))
 
             return UninstallExecutionResult(
                 appName: app.name,
@@ -476,9 +516,10 @@ public final class NativeUninstallerEngine: @unchecked Sendable {
                 freedBytes: freedBytes,
                 failedItems: failedItems,
                 usedAdminAuth: usedAdmin,
-                logOutput: logLines.joined(separator: "\n")
+                logOutput: logLines.joined(separator: "\n"),
+                wasCancelled: cancelled
             )
-        }.value
+        }
     }
 
     // MARK: - Helpers

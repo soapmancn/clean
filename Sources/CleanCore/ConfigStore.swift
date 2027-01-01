@@ -7,6 +7,7 @@ public final class ConfigStore: @unchecked Sendable {
     public let configDirectory: URL
     private let homeDirectory: URL
     private let fileManager: FileManager
+    private let historyLock = NSLock()
 
     public init(
         configDirectory: URL? = nil,
@@ -27,6 +28,32 @@ public final class ConfigStore: @unchecked Sendable {
 
     public var cleanWhitelistURL: URL {
         configDirectory.appendingPathComponent("whitelist.txt")
+    }
+
+    public var historyURL: URL {
+        configDirectory.appendingPathComponent("history.json")
+    }
+
+    // MARK: - Legacy Mole Migration
+
+    @discardableResult
+    public func migrateLegacyMoleWhitelistIfNeeded(legacyURL: URL? = nil) -> Bool {
+        guard !fileManager.fileExists(atPath: cleanWhitelistURL.path) else {
+            return false
+        }
+        let sourceURL = legacyURL ?? homeDirectory
+            .appendingPathComponent(".config/mole/whitelist")
+        guard fileManager.fileExists(atPath: sourceURL.path) else {
+            return false
+        }
+        let lines = readLines(from: sourceURL)
+        guard !lines.isEmpty else { return false }
+        do {
+            try saveCleanWhitelist(lines)
+            return true
+        } catch {
+            return false
+        }
     }
 
     // MARK: - Clean Whitelist
@@ -88,6 +115,59 @@ public final class ConfigStore: @unchecked Sendable {
         return false
     }
 
+    // MARK: - Clean & Uninstall History
+
+    public func loadHistory() -> [CleanHistoryRecord] {
+        historyLock.lock()
+        defer { historyLock.unlock() }
+        guard let data = try? Data(contentsOf: historyURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([CleanHistoryRecord].self, from: data)) ?? []
+    }
+
+    public func appendHistory(_ record: CleanHistoryRecord) {
+        historyLock.lock()
+        defer { historyLock.unlock() }
+        var records: [CleanHistoryRecord] = []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let data = try? Data(contentsOf: historyURL),
+           let decoded = try? decoder.decode([CleanHistoryRecord].self, from: data) {
+            records = decoded
+        }
+        records.insert(record, at: 0)
+        if records.count > 100 {
+            records = Array(records.prefix(100))
+        }
+        try? saveHistoryLocked(records)
+    }
+
+    public func totalFreedBytes() -> Int64 {
+        loadHistory().reduce(0) { $0 + $1.freedBytes }
+    }
+
+    public func lastCleanedAt() -> Date? {
+        loadHistory().first?.date
+    }
+
+    public func clearHistory() {
+        historyLock.lock()
+        defer { historyLock.unlock() }
+        try? fileManager.removeItem(at: historyURL)
+    }
+
+    private func saveHistoryLocked(_ records: [CleanHistoryRecord]) throws {
+        try fileManager.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(records)
+        try data.write(to: historyURL, options: .atomic)
+    }
+
+    // MARK: - Helpers
+
     private func expandPattern(_ rawPattern: String, homePath: String) -> String {
         var value = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasPrefix("$HOME/") {
@@ -104,8 +184,6 @@ public final class ConfigStore: @unchecked Sendable {
         }
         return value
     }
-
-    // MARK: - Helpers
 
     private func readLines(from url: URL) -> [String] {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else {

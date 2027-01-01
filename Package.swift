@@ -27,7 +27,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "Clean",
-            dependencies: ["CleanCore"]
+            dependencies: ["CleanCore"],
+            linkerSettings: [
+                .linkedFramework("ServiceManagement")
+            ]
         ),
         .testTarget(
             name: "CleanCoreTests",

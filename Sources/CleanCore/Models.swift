@@ -11,17 +11,17 @@ public enum NavigationTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .clean: return "深度清理"
-        case .uninstall: return "应用卸载"
-        case .status: return "系统状态"
+        case .clean: return L10n.t("深度清理")
+        case .uninstall: return L10n.t("应用卸载")
+        case .status: return L10n.t("系统状态")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .clean: return "深度清理缓存与残留垃圾"
-        case .uninstall: return "彻底卸载应用与相关残留"
-        case .status: return "实时硬件与系统遥测监控"
+        case .clean: return L10n.t("深度清理缓存与残留垃圾")
+        case .uninstall: return L10n.t("彻底卸载应用与相关残留")
+        case .status: return L10n.t("实时硬件与系统遥测监控")
         }
     }
 
@@ -40,6 +40,8 @@ public enum NavigationTab: String, CaseIterable, Identifiable, Sendable {
 
 public enum SidebarSection: String, CaseIterable, Sendable {
     case core = "核心功能"
+
+    public var title: String { L10n.t(rawValue) }
 }
 
 public enum AppColorTheme: String, CaseIterable, Identifiable, Sendable {
@@ -51,9 +53,9 @@ public enum AppColorTheme: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .dark: return "深色玻璃"
-        case .system: return "跟随系统"
-        case .light: return "浅色玻璃"
+        case .dark: return L10n.t("深色玻璃")
+        case .system: return L10n.t("跟随系统")
+        case .light: return L10n.t("浅色玻璃")
         }
     }
 }
@@ -67,9 +69,9 @@ public enum SafetyLevel: String, Sendable, Hashable {
 
     public var label: String {
         switch self {
-        case .safe: return "安全"
-        case .review: return "建议核对"
-        case .devCache: return "开发缓存"
+        case .safe: return L10n.t("安全")
+        case .review: return L10n.t("建议核对")
+        case .devCache: return L10n.t("开发缓存")
         }
     }
 }
@@ -85,6 +87,13 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
     public let note: String?
     public let safetyLevel: SafetyLevel
     public let isCountedUnderAncestor: Bool
+    /// The owning app is currently running, so deleting its cache may disrupt it.
+    public let isInUse: Bool
+
+    /// Review-level items (e.g. Trash, installers) and caches of running apps are not pre-selected.
+    public var isSelectedByDefault: Bool {
+        safetyLevel != .review && !isInUse
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -96,7 +105,8 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
         itemCount: Int = 1,
         note: String? = nil,
         safetyLevel: SafetyLevel = .safe,
-        isCountedUnderAncestor: Bool = false
+        isCountedUnderAncestor: Bool = false,
+        isInUse: Bool = false
     ) {
         self.id = id
         self.section = section
@@ -108,6 +118,7 @@ public struct CleanItem: Identifiable, Hashable, Sendable {
         self.note = note
         self.safetyLevel = safetyLevel
         self.isCountedUnderAncestor = isCountedUnderAncestor
+        self.isInUse = isInUse
     }
 }
 
@@ -158,6 +169,7 @@ public struct CleanExecutionResult: Sendable {
     public let skippedCount: Int
     public let failedItems: [(path: String, reason: String)]
     public let logOutput: String
+    public let wasCancelled: Bool
 
     public init(
         freedBytes: Int64,
@@ -165,7 +177,8 @@ public struct CleanExecutionResult: Sendable {
         trashedCount: Int,
         skippedCount: Int,
         failedItems: [(path: String, reason: String)],
-        logOutput: String
+        logOutput: String,
+        wasCancelled: Bool = false
     ) {
         self.freedBytes = freedBytes
         self.removedCount = removedCount
@@ -173,6 +186,7 @@ public struct CleanExecutionResult: Sendable {
         self.skippedCount = skippedCount
         self.failedItems = failedItems
         self.logOutput = logOutput
+        self.wasCancelled = wasCancelled
     }
 }
 
@@ -233,6 +247,8 @@ public struct UninstallLeftoverItem: Identifiable, Hashable, Sendable {
         case system = "系统文件"
         case review = "需核对"
         case personalData = "个人数据"
+
+        public var label: String { L10n.t(rawValue) }
     }
 
     public let id: String
@@ -284,6 +300,7 @@ public struct UninstallExecutionResult: Sendable {
     public let failedItems: [(path: String, reason: String)]
     public let usedAdminAuth: Bool
     public let logOutput: String
+    public let wasCancelled: Bool
 
     public init(
         appName: String,
@@ -293,7 +310,8 @@ public struct UninstallExecutionResult: Sendable {
         freedBytes: Int64,
         failedItems: [(path: String, reason: String)],
         usedAdminAuth: Bool,
-        logOutput: String
+        logOutput: String,
+        wasCancelled: Bool = false
     ) {
         self.appName = appName
         self.removedCount = removedCount
@@ -303,6 +321,39 @@ public struct UninstallExecutionResult: Sendable {
         self.failedItems = failedItems
         self.usedAdminAuth = usedAdminAuth
         self.logOutput = logOutput
+        self.wasCancelled = wasCancelled
+    }
+}
+
+// MARK: - History Models
+
+public struct CleanHistoryRecord: Identifiable, Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case clean
+        case uninstall
+    }
+
+    public let id: UUID
+    public let date: Date
+    public let kind: Kind
+    public let title: String
+    public let freedBytes: Int64
+    public let itemCount: Int
+
+    public init(
+        id: UUID = UUID(),
+        date: Date = Date(),
+        kind: Kind,
+        title: String,
+        freedBytes: Int64,
+        itemCount: Int
+    ) {
+        self.id = id
+        self.date = date
+        self.kind = kind
+        self.title = title
+        self.freedBytes = freedBytes
+        self.itemCount = itemCount
     }
 }
 

@@ -88,11 +88,11 @@ public enum ByteFormatter {
         let hours = (total % 86_400) / 3_600
         let minutes = (total % 3_600) / 60
         if days > 0 {
-            return "\(days)天 \(hours)小时 \(minutes)分"
+            return L10n.f("%@天 %@小时 %@分", "\(days)", "\(hours)", "\(minutes)")
         } else if hours > 0 {
-            return "\(hours)小时 \(minutes)分"
+            return L10n.f("%@小时 %@分", "\(hours)", "\(minutes)")
         } else {
-            return "\(minutes)分"
+            return L10n.f("%@分", "\(minutes)")
         }
     }
 }

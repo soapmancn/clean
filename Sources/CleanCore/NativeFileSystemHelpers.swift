@@ -10,6 +10,52 @@ public enum NativeFileSystemHelpers {
         .fileSizeKey
     ]
 
+    /// Runs a detached operation while propagating outer Task cancellation into it.
+    public static func runCancellableDetached<T: Sendable>(
+        priority: TaskPriority = .userInitiated,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let inner = Task.detached(priority: priority) {
+            try await operation()
+        }
+        return try await withTaskCancellationHandler {
+            try await inner.value
+        } onCancel: {
+            inner.cancel()
+        }
+    }
+
+    /// Non-throwing variant of `runCancellableDetached`.
+    public static func runCancellableDetached<T: Sendable>(
+        priority: TaskPriority = .userInitiated,
+        operation: @escaping @Sendable () async -> T
+    ) async -> T {
+        let inner = Task.detached(priority: priority) {
+            await operation()
+        }
+        return await withTaskCancellationHandler {
+            await inner.value
+        } onCancel: {
+            inner.cancel()
+        }
+    }
+
+    /// Safely checks whether Full Disk Access is granted without probing third-party Containers.
+    public static func hasFullDiskAccess() -> Bool {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let probePaths = [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            "\(home)/Library/Safari/Bookmarks.plist"
+        ]
+        for path in probePaths where fm.fileExists(atPath: path) {
+            if fm.isReadableFile(atPath: path) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Computes total allocated disk bytes and file count for a file or directory.
     /// Does not skip package descendants so `.app` bundles are measured accurately.
     public static func directorySizeAndCount(at url: URL) -> (bytes: Int64, itemCount: Int) {
@@ -149,13 +195,14 @@ public enum NativeFileSystemHelpers {
     }
 
     /// Removes root/admin-owned paths via a single native macOS administrator privilege prompt.
+    /// `NSAppleScript` is executed on the MainActor as required by AppKit.
     public static func elevatedRemove(
         paths: [String],
         homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
-    ) -> (succeeded: [String], failed: [(path: String, reason: String)]) {
+    ) async -> (succeeded: [String], failed: [(path: String, reason: String)]) {
         let safePaths = paths.filter { isSafeToDelete(path: $0, homePath: homePath) }
         let rejected = paths.filter { !isSafeToDelete(path: $0, homePath: homePath) }
-            .map { ($0, "受系统安全规则保护，已阻止删除") }
+            .map { ($0, L10n.t("受系统安全规则保护，已阻止删除")) }
 
         guard !safePaths.isEmpty else {
             return ([], rejected)
@@ -167,15 +214,18 @@ public enum NativeFileSystemHelpers {
         do shell script "\(escapeForAppleScriptString(shellCommand))" with administrator privileges
         """
 
-        var errorDict: NSDictionary?
-        let script = NSAppleScript(source: appleScriptSource)
-        _ = script?.executeAndReturnError(&errorDict)
+        let errorMessage: String? = await MainActor.run {
+            var errorDict: NSDictionary?
+            let script = NSAppleScript(source: appleScriptSource)
+            _ = script?.executeAndReturnError(&errorDict)
+            return errorDict?[NSAppleScript.errorMessage] as? String
+        }
 
         let fm = FileManager.default
         var succeeded: [String] = []
         var failed = rejected
 
-        let errMsg = (errorDict?[NSAppleScript.errorMessage] as? String) ?? "管理员权限验证已取消或失败"
+        let errMsg = errorMessage ?? L10n.t("管理员权限验证已取消或失败")
         for path in safePaths {
             if !fm.fileExists(atPath: path) {
                 succeeded.append(path)

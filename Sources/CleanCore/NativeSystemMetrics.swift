@@ -16,8 +16,19 @@ public final class NativeSystemMetricsCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var previousPerCoreTicks: [CPUTickSample] = []
     private var previousNetBytes: (rx: UInt64, tx: UInt64, timestamp: Date)?
+    private var previousProcCPUTimes: [Int32: (ns: UInt64, timestamp: Date)] = [:]
+    private let thermalReader = IOHIDThermalReader()
+    private let timebaseNumer: Double
+    private let timebaseDenom: Double
+    private let totalPhysicalMemory: Double
 
-    public init() {}
+    public init() {
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        self.timebaseNumer = Double(tb.numer == 0 ? 1 : tb.numer)
+        self.timebaseDenom = Double(tb.denom == 0 ? 1 : tb.denom)
+        self.totalPhysicalMemory = Double(max(1, ProcessInfo.processInfo.physicalMemory))
+    }
 
     public func collectSnapshot(includeProcesses: Bool = true) -> SystemMetricsSnapshot {
         let now = Date()
@@ -297,106 +308,205 @@ public final class NativeSystemMetricsCollector: @unchecked Sendable {
         return (false, 100, false, "AC Power")
     }
 
-    // MARK: - Top Processes
+    // MARK: - Top Processes (100% Native Darwin libproc — zero subprocesses)
 
     private func sampleTopProcesses() -> (cpu: [ProcessMetric], mem: [ProcessMetric]) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
-        proc.arguments = ["-axo", "pid=,pcpu=,pmem=,rss=,comm="]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
+        let now = Date()
+        let estimatedCount = proc_listallpids(nil, 0)
+        guard estimatedCount > 0 else { return ([], []) }
 
-        do {
-            try proc.run()
-        } catch {
-            return ([], [])
+        let capacity = Int(estimatedCount) + 64
+        var pids = [Int32](repeating: 0, count: capacity)
+        let pidCount = pids.withUnsafeMutableBufferPointer { buf -> Int32 in
+            proc_listallpids(buf.baseAddress, Int32(buf.count * MemoryLayout<Int32>.stride))
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
+        guard pidCount > 0 else { return ([], []) }
+        let actualCount = min(Int(pidCount), pids.count)
 
-        guard let text = String(data: data, encoding: .utf8) else {
-            return ([], [])
-        }
+        var newProcTimes: [Int32: (ns: UInt64, timestamp: Date)] = [:]
+        newProcTimes.reserveCapacity(actualCount)
 
+        lock.lock()
+        let prevTimes = previousProcCPUTimes
+        lock.unlock()
+
+        let taskInfoSize = Int32(MemoryLayout<proc_taskinfo>.size)
         var metrics: [ProcessMetric] = []
-        for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty else { continue }
-            let parts = line.split(maxSplits: 4, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
-            guard parts.count == 5,
-                  let pid = Int32(parts[0]),
-                  let cpu = Double(parts[1]),
-                  let mem = Double(parts[2]),
-                  let rssKB = Int64(parts[3]) else {
-                continue
+        metrics.reserveCapacity(actualCount)
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var nameBuffer = [CChar](repeating: 0, count: 256)
+
+        for i in 0..<actualCount {
+            let pid = pids[i]
+            guard pid > 0 else { continue }
+
+            var taskInfo = proc_taskinfo()
+            let ret = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, taskInfoSize)
+            guard ret == taskInfoSize else { continue }
+
+            let totalMachTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
+            let totalNS = UInt64((Double(totalMachTicks) * timebaseNumer / timebaseDenom).rounded())
+            newProcTimes[pid] = (ns: totalNS, timestamp: now)
+
+            var cpuPercent: Double = 0
+            if let prev = prevTimes[pid] {
+                let dt = now.timeIntervalSince(prev.timestamp)
+                if dt > 0.1 && totalNS >= prev.ns {
+                    let deltaNS = Double(totalNS - prev.ns)
+                    cpuPercent = max(0, (deltaNS / (dt * 1_000_000_000.0)) * 100.0)
+                }
             }
-            let fullCmd = String(parts[4])
-            let name = URL(fileURLWithPath: fullCmd).lastPathComponent
+
+            let rssBytes = Int64(taskInfo.pti_resident_size)
+            let memPercent = (Double(rssBytes) / totalPhysicalMemory) * 100.0
+
+            let procName: String
+            let pathLen = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+            if pathLen > 0 {
+                let fullPath = String(cString: pathBuffer)
+                let last = URL(fileURLWithPath: fullPath).lastPathComponent
+                procName = last.isEmpty ? fullPath : last
+            } else {
+                let nameLen = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
+                if nameLen > 0 {
+                    procName = String(cString: nameBuffer)
+                } else {
+                    procName = "PID \(pid)"
+                }
+            }
+
             metrics.append(ProcessMetric(
                 pid: pid,
-                name: name.isEmpty ? fullCmd : name,
-                cpuPercent: cpu,
-                memoryPercent: mem,
-                residentBytes: rssKB * 1024
+                name: procName,
+                cpuPercent: cpuPercent,
+                memoryPercent: memPercent,
+                residentBytes: rssBytes
             ))
         }
 
-        let topCPU = Array(metrics.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(12))
+        lock.lock()
+        previousProcCPUTimes = newProcTimes
+        lock.unlock()
+
+        let topCPU = Array(metrics.sorted {
+            if $0.cpuPercent != $1.cpuPercent { return $0.cpuPercent > $1.cpuPercent }
+            return $0.residentBytes > $1.residentBytes
+        }.prefix(12))
         let topMem = Array(metrics.sorted { $0.residentBytes > $1.residentBytes }.prefix(12))
         return (topCPU, topMem)
     }
 
-    // MARK: - Temperature (IOHID Thermal Sensors + AppleSmartBattery Fallback)
+    // MARK: - Temperature (Cached IOHID Thermal Reader + AppleSmartBattery Fallback)
 
     private func sampleTemperatureCelsius() -> Double? {
-        if let hidTemp = sampleIOHIDTemperatureCelsius() {
+        if let hidTemp = thermalReader.readTemperatureCelsius() {
             return hidTemp
         }
         return sampleBatteryTemperatureCelsius()
     }
 
-    private func sampleIOHIDTemperatureCelsius() -> Double? {
-        guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY) else {
-            return nil
+    private func sampleBatteryTemperatureCelsius() -> Double? {
+        guard let matching = IOServiceMatching("AppleSmartBattery") else { return nil }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+
+        for key in ["VirtualTemperature", "Temperature"] {
+            if let prop = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber {
+                let raw = prop.doubleValue
+                // AppleSmartBattery reports centi-degrees Celsius (e.g. 3120 -> 31.2°C)
+                let celsius = raw > 200 ? raw / 100.0 : raw
+                if celsius >= 10.0 && celsius <= 110.0 {
+                    return celsius
+                }
+            }
         }
-        defer { dlclose(handle) }
+        return nil
+    }
+}
 
-        typealias CreateFn = @convention(c) (CFAllocator?) -> UnsafeMutableRawPointer?
-        typealias SetMatchingFn = @convention(c) (UnsafeMutableRawPointer, CFDictionary) -> Void
-        typealias CopyServicesFn = @convention(c) (UnsafeMutableRawPointer) -> Unmanaged<CFArray>?
-        typealias CopyPropFn = @convention(c) (UnsafeMutableRawPointer, CFString) -> Unmanaged<CFTypeRef>?
-        typealias CopyEventFn = @convention(c) (UnsafeMutableRawPointer, Int64, Int32, Int64) -> UnsafeMutableRawPointer?
-        typealias GetFloatFn = @convention(c) (UnsafeMutableRawPointer, Int32) -> Double
+/// Caches the dlopen handle, symbol pointers, and IOHIDEventSystemClient across polling ticks.
+private final class IOHIDThermalReader: @unchecked Sendable {
+    private typealias CreateFn = @convention(c) (CFAllocator?) -> UnsafeMutableRawPointer?
+    private typealias SetMatchingFn = @convention(c) (UnsafeMutableRawPointer, CFDictionary) -> Void
+    private typealias CopyServicesFn = @convention(c) (UnsafeMutableRawPointer) -> Unmanaged<CFArray>?
+    private typealias CopyPropFn = @convention(c) (UnsafeMutableRawPointer, CFString) -> Unmanaged<CFTypeRef>?
+    private typealias CopyEventFn = @convention(c) (UnsafeMutableRawPointer, Int64, Int32, Int64) -> UnsafeMutableRawPointer?
+    private typealias GetFloatFn = @convention(c) (UnsafeMutableRawPointer, Int32) -> Double
 
+    private let lock = NSLock()
+    private var initialized = false
+    private var dlHandle: UnsafeMutableRawPointer?
+    private var clientRef: CFTypeRef?
+    private var copyServices: CopyServicesFn?
+    private var copyProperty: CopyPropFn?
+    private var copyEvent: CopyEventFn?
+    private var getFloatValue: GetFloatFn?
+
+    deinit {
+        clientRef = nil
+        if let dlHandle {
+            dlclose(dlHandle)
+        }
+    }
+
+    private func initializeIfNeededLocked() -> Bool {
+        if initialized {
+            return clientRef != nil
+        }
+        initialized = true
+
+        guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY) else {
+            return false
+        }
         guard let createSym = dlsym(handle, "IOHIDEventSystemClientCreate"),
               let setMatchSym = dlsym(handle, "IOHIDEventSystemClientSetMatching"),
               let copyServicesSym = dlsym(handle, "IOHIDEventSystemClientCopyServices"),
               let copyPropSym = dlsym(handle, "IOHIDServiceClientCopyProperty"),
               let copyEventSym = dlsym(handle, "IOHIDServiceClientCopyEvent"),
               let getFloatSym = dlsym(handle, "IOHIDEventGetFloatValue") else {
-            return nil
+            dlclose(handle)
+            return false
         }
 
         let createClient = unsafeBitCast(createSym, to: CreateFn.self)
         let setMatching = unsafeBitCast(setMatchSym, to: SetMatchingFn.self)
-        let copyServices = unsafeBitCast(copyServicesSym, to: CopyServicesFn.self)
-        let copyProperty = unsafeBitCast(copyPropSym, to: CopyPropFn.self)
-        let copyEvent = unsafeBitCast(copyEventSym, to: CopyEventFn.self)
-        let getFloatValue = unsafeBitCast(getFloatSym, to: GetFloatFn.self)
-
         guard let clientRaw = createClient(kCFAllocatorDefault) else {
-            return nil
+            dlclose(handle)
+            return false
         }
-        let clientRef = Unmanaged<CFTypeRef>.fromOpaque(clientRaw).takeRetainedValue()
-        let clientPtr = Unmanaged.passUnretained(clientRef).toOpaque()
 
+        let ref = Unmanaged<CFTypeRef>.fromOpaque(clientRaw).takeRetainedValue()
+        let clientPtr = Unmanaged.passUnretained(ref).toOpaque()
         let matching: [String: Any] = [
             "PrimaryUsagePage": 0xFF00,
             "PrimaryUsage": 5
         ]
         setMatching(clientPtr, matching as CFDictionary)
 
+        self.dlHandle = handle
+        self.clientRef = ref
+        self.copyServices = unsafeBitCast(copyServicesSym, to: CopyServicesFn.self)
+        self.copyProperty = unsafeBitCast(copyPropSym, to: CopyPropFn.self)
+        self.copyEvent = unsafeBitCast(copyEventSym, to: CopyEventFn.self)
+        self.getFloatValue = unsafeBitCast(getFloatSym, to: GetFloatFn.self)
+        return true
+    }
+
+    func readTemperatureCelsius() -> Double? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard initializeIfNeededLocked(),
+              let clientRef,
+              let copyServices,
+              let copyProperty,
+              let copyEvent,
+              let getFloatValue else {
+            return nil
+        }
+
+        let clientPtr = Unmanaged.passUnretained(clientRef).toOpaque()
         guard let services = copyServices(clientPtr)?.takeRetainedValue() as? [AnyObject], !services.isEmpty else {
             return nil
         }
@@ -435,25 +545,6 @@ public final class NativeSystemMetricsCollector: @unchecked Sendable {
         }
         if !allReadings.isEmpty {
             return allReadings.reduce(0, +) / Double(allReadings.count)
-        }
-        return nil
-    }
-
-    private func sampleBatteryTemperatureCelsius() -> Double? {
-        guard let matching = IOServiceMatching("AppleSmartBattery") else { return nil }
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
-        guard service != 0 else { return nil }
-        defer { IOObjectRelease(service) }
-
-        for key in ["VirtualTemperature", "Temperature"] {
-            if let prop = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber {
-                let raw = prop.doubleValue
-                // AppleSmartBattery reports centi-degrees Celsius (e.g. 3120 -> 31.2°C)
-                let celsius = raw > 200 ? raw / 100.0 : raw
-                if celsius >= 10.0 && celsius <= 110.0 {
-                    return celsius
-                }
-            }
         }
         return nil
     }

@@ -4,9 +4,10 @@
 
 ## 核心模块
 
-- **深度清理**：原生安全扫描浏览器缓存、用户应用缓存、系统与应用日志、开发者构建缓存（Xcode DerivedData、Homebrew、npm、pnpm、Cargo、uv、Gradle、Docker 等）、应用容器缓存、废纸篓及外接磁盘残留，默认安全移至废纸篓，并支持本地白名单一键保护。
-- **应用卸载**：极速原生检索 `/Applications`、`~/Applications` 与 Homebrew Cask 应用并异步计算体积；全面定位缓存、日志、偏好设置、沙盒容器、启动代理及安装收据残留，支持个人数据开关与 macOS 原生管理员权限删除。
-- **系统状态与菜单栏 HUD**：原生 Darwin / IOKit 实时采样 CPU、内存、内置磁盘、上下行网速、电池与芯片温度，支持每 3 秒固定宽度菜单栏刷新，关闭窗口或 `⌘Q` 后自动后台常驻菜单栏。
+- **深度清理**：原生并行安全扫描浏览器缓存、用户应用缓存、系统与应用日志、开发者构建缓存、旧窗口状态、下载目录安装包（`.dmg`/`.pkg`）及废纸篓；支持分类与逐项勾选、运行中应用提示并默认不勾选、默认安全移至废纸篓，并支持本地白名单一键保护。
+- **应用卸载**：极速原生检索第三方应用与 Homebrew Cask 应用（自动过滤苹果系统应用与 Safari），按修改时间缓存体积；支持残留逐项勾选、个人数据开关与 macOS 原生管理员权限删除。
+- **系统状态与菜单栏 HUD**：100% 原生 Darwin `libproc` / `IOKit`（零子进程、缓存温度传感器句柄）实时采样 CPU、内存、内置磁盘、上下行网速、电池、芯片温度与活跃进程；关闭窗口或 `⌘Q` 后自动后台常驻菜单栏，支持开机自启。
+- **多语言、历史记录与更新检查**：支持 **简体中文 / English / 跟随系统** 实时切换、累计清理统计与历史记录、GitHub 新版本检查以及旧版 Mole 配置自动迁移。
 - **黑白毛玻璃主题**：支持深色玻璃、浅色玻璃与跟随系统外观切换。
 
 ---
@@ -69,7 +70,13 @@
 - macOS 14.0+（Apple Silicon）
 - Swift / Apple Command Line Tools（用于从源码编译打包）
 
-## 编译与安装
+## 下载与安装
+
+### 方式一：下载 DMG（推荐）
+
+前往 [GitHub Releases](https://github.com/soapmancn/clean/releases) 下载最新 `Clean-1.1.0-arm64.dmg`，拖入 `Applications` 即可使用（若提示未验证开发者，可在系统设置 → 隐私与安全性中允许打开）。
+
+### 方式二：从源码编译
 
 ```bash
 git clone https://github.com/soapmancn/clean.git
@@ -86,3 +93,7 @@ touch /Applications/Clean.app
 killall Dock
 open /Applications/Clean.app
 ```
+
+## 开源许可
+
+本项目采用 [MIT License](LICENSE) 开源许可。

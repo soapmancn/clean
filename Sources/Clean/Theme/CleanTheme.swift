@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-public enum MoleTheme {
+public enum CleanTheme {
     private static func adaptive(
         dark: UInt32,
         darkAlpha: CGFloat = 1.0,

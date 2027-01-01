@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build & Run Unit Tests
+        run: |
+          swift build
+          swift test
+
+      - name: Package Clean.app
+        run: |
+          chmod +x scripts/build-app.sh scripts/package-dmg.sh
+          ./scripts/build-app.sh
+          plutil -lint build/Clean.app/Contents/Info.plist
+          codesign --verify --deep --strict build/Clean.app
+          file build/Clean.app/Contents/MacOS/Clean
+
+      - name: Package DMG
+        run: ./scripts/package-dmg.sh
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Clean-macOS
+          path: build/*.dmg

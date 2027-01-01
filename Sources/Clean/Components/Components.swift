@@ -122,12 +122,12 @@ public struct GlassCard<Content: View>: View {
             .padding(padding)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(MoleTheme.surface)
+                    .fill(CleanTheme.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
-                                    colors: [MoleTheme.borderHighlight, MoleTheme.border],
+                                    colors: [CleanTheme.borderHighlight, CleanTheme.border],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
@@ -169,7 +169,7 @@ public struct PrimaryGradientButton: View {
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(MoleTheme.accentForeground)
+                        .tint(CleanTheme.accentForeground)
                 } else if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 13, weight: .semibold))
@@ -177,12 +177,12 @@ public struct PrimaryGradientButton: View {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
             }
-            .foregroundStyle(MoleTheme.accentForeground)
+            .foregroundStyle(CleanTheme.accentForeground)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(MoleTheme.accentGradient)
+                    .fill(CleanTheme.accentGradient)
                     .opacity(isHovered && !isDisabled ? 0.88 : 1.0)
             )
             .shadow(color: Color.black.opacity(isDisabled ? 0 : 0.14), radius: 8, y: 3)
@@ -207,7 +207,7 @@ public struct SecondaryOutlineButton: View {
     public init(
         _ title: String,
         systemImage: String? = nil,
-        tint: Color = MoleTheme.textPrimary,
+        tint: Color = CleanTheme.textPrimary,
         isDisabled: Bool = false,
         action: @escaping () -> Void
     ) {
@@ -233,10 +233,10 @@ public struct SecondaryOutlineButton: View {
             .padding(.vertical, 7.5)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isHovered ? MoleTheme.surfaceElevated : MoleTheme.surface)
+                    .fill(isHovered ? CleanTheme.surfaceElevated : CleanTheme.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(MoleTheme.borderStrong, lineWidth: 1)
+                            .strokeBorder(CleanTheme.borderStrong, lineWidth: 1)
                     )
             )
             .contentShape(Rectangle())
@@ -267,10 +267,10 @@ public struct StatusPill: View {
             .padding(.vertical, 3)
             .background(
                 Capsule()
-                    .fill(MoleTheme.subtleFill)
+                    .fill(CleanTheme.subtleFill)
                     .overlay(
                         Capsule()
-                            .strokeBorder(MoleTheme.borderStrong, lineWidth: 0.75)
+                            .strokeBorder(CleanTheme.borderStrong, lineWidth: 0.75)
                     )
             )
     }
@@ -291,7 +291,7 @@ public struct MetricRingGauge: View {
         valueText: String,
         subtitle: String,
         progress: Double,
-        colors: [Color] = [MoleTheme.textPrimary, MoleTheme.textSecondary],
+        colors: [Color] = [CleanTheme.textPrimary, CleanTheme.textSecondary],
         size: CGFloat = 86
     ) {
         self.title = title
@@ -306,11 +306,11 @@ public struct MetricRingGauge: View {
         VStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .stroke(MoleTheme.trackBackground, lineWidth: 8)
+                    .stroke(CleanTheme.trackBackground, lineWidth: 8)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(
-                        AngularGradient(colors: colors + [colors.first ?? MoleTheme.textPrimary], center: .center),
+                        AngularGradient(colors: colors + [colors.first ?? CleanTheme.textPrimary], center: .center),
                         style: StrokeStyle(lineWidth: 8, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -319,17 +319,17 @@ public struct MetricRingGauge: View {
                 Text(valueText)
                     .font(.system(size: 16, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(MoleTheme.textPrimary)
+                    .foregroundStyle(CleanTheme.textPrimary)
             }
             .frame(width: size, height: size)
 
             VStack(spacing: 2) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(MoleTheme.textPrimary)
+                    .foregroundStyle(CleanTheme.textPrimary)
                 Text(subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
                     .lineLimit(1)
             }
         }
@@ -345,7 +345,7 @@ public struct CelestialOrbView: View {
 
     @State private var rotation: Double = 0
 
-    public init(systemImage: String, isAnimating: Bool = false, accent: Color = MoleTheme.textPrimary) {
+    public init(systemImage: String, isAnimating: Bool = false, accent: Color = CleanTheme.textPrimary) {
         self.systemImage = systemImage
         self.isAnimating = isAnimating
         self.accent = accent
@@ -376,10 +376,10 @@ public struct CelestialOrbView: View {
                 .rotationEffect(.degrees(rotation))
 
             Circle()
-                .fill(MoleTheme.surfaceElevated)
+                .fill(CleanTheme.surfaceElevated)
                 .frame(width: 64, height: 64)
                 .overlay(
-                    Circle().strokeBorder(MoleTheme.borderStrong, lineWidth: 1)
+                    Circle().strokeBorder(CleanTheme.borderStrong, lineWidth: 1)
                 )
 
             Image(systemName: systemImage)
@@ -443,15 +443,16 @@ public struct CollapsibleConsoleDrawer: View {
                         Text(title)
                             .font(.system(size: 12, weight: .semibold))
                         if !output.isEmpty {
-                            Text("（\(output.split(separator: "\n").count) 行）")
+                            Text(L10n.f("（%@ 行）", "\(output.split(separator: "\n").count)"))
                                 .font(.system(size: 11))
-                                .foregroundStyle(MoleTheme.textMuted)
+                                .foregroundStyle(CleanTheme.textMuted)
                         }
                     }
-                    .foregroundStyle(MoleTheme.textSecondary)
+                    .foregroundStyle(CleanTheme.textSecondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(title)
 
                 Spacer()
 
@@ -460,46 +461,48 @@ public struct CollapsibleConsoleDrawer: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(output, forType: .string)
                     } label: {
-                        Label("复制", systemImage: "doc.on.doc")
+                        Label(L10n.t("复制"), systemImage: "doc.on.doc")
                             .font(.system(size: 11))
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(CleanTheme.textSecondary)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("复制"))
 
                     if let onClear {
                         Button(action: onClear) {
-                            Label("清空", systemImage: "trash")
+                            Label(L10n.t("清空"), systemImage: "trash")
                                 .font(.system(size: 11))
-                                .foregroundStyle(MoleTheme.textSecondary)
+                                .foregroundStyle(CleanTheme.textSecondary)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("清空"))
                     }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(MoleTheme.surface)
+            .background(CleanTheme.surface)
 
             if isExpanded {
-                Divider().overlay(MoleTheme.border)
+                Divider().overlay(CleanTheme.border)
                 ScrollView {
-                    Text(output.isEmpty ? "暂无输出内容。" : output)
+                    Text(output.isEmpty ? L10n.t("暂无输出内容。") : output)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(output.isEmpty ? MoleTheme.textMuted : MoleTheme.textPrimary)
+                        .foregroundStyle(output.isEmpty ? CleanTheme.textMuted : CleanTheme.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(12)
                 }
                 .frame(height: 165)
-                .background(MoleTheme.consoleBackground)
+                .background(CleanTheme.consoleBackground)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(MoleTheme.border, lineWidth: 1)
+                .strokeBorder(CleanTheme.border, lineWidth: 1)
         )
     }
 }
@@ -543,16 +546,16 @@ public struct SparklineCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(MoleTheme.textSecondary)
+                            .foregroundStyle(CleanTheme.textSecondary)
                         Text(value)
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(MoleTheme.textPrimary)
+                            .foregroundStyle(CleanTheme.textPrimary)
                     }
                     Spacer()
                     Text(subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(MoleTheme.textMuted)
+                        .foregroundStyle(CleanTheme.textMuted)
                 }
 
                 let data = points.enumerated().map { MetricSparklineSeries(index: $0.offset, value: $0.element) }
